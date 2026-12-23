@@ -1,0 +1,1041 @@
+{
+ "$comment": "RPP(Reversible Pseudonymization Protocol) 0.3 초안. 호스트(AI 앱)와 가리개(PC 프로그램)가 주고받는 메시지. JSON-RPC 2.0, UTF-8, 한 줄에 메시지 하나, 호스트가 가리개를 자식 프로세스로 띄워 stdio로 주고받는다. 모든 메서드는 호스트만 부른다. 모델은 가리개를 부를 수 없고 가리개의 답을 그대로 받지도 않는다. side가 person인 답에는 실제 값이 들어 있고, host인 답에는 없다. 모델에 건넬 수 있는 것은 to_model에 적힌 것뿐이다.",
+ "protocol": "0.3",
+ "core": [
+  "initialize",
+  "scope/open",
+  "scope/delete",
+  "mask",
+  "check",
+  "restore"
+ ],
+ "features": {
+  "review": "사람이 확인하고 고르기. mask의 draft와 free, commit, discard, review, scope/close",
+  "files": "파일 가리기, 검사, 되돌리기. mask, check, restore의 files",
+  "known": "다른 범위의 값 빌리기. mask와 check의 known",
+  "teach": "명단처럼 오래 남을 값 배우기. teach",
+  "reapply": "이미 내준 사본에 뒤늦게 배운 값 적용하기. mask의 reapply. files가 있어야 한다",
+  "scan": "여러 범위에 걸쳐 남을 글 검사하기. scan",
+  "hints": "글마다 귀띔 붙이기. mask의 hints"
+ },
+ "placeholder": {
+  "pattern": "\\[\\p{L}+[1-9][0-9]{0,5}\\]",
+  "notes": [
+   "꼴은 [종류번호]. 종류는 글자만(숫자, 빈칸, 대괄호 없음), 번호는 1부터이고 앞자리 0이 없다.",
+   "한 범위 안에서 같은 값은 같은 표기를 받고, 같은 종류에서 한 번 쓴 번호는 다시 쓰지 않는다.",
+   "번호는 값의 차례(명단 순서 등)를 드러내지 않게 준다(권고).",
+   "종류 이름은 가리개가 정해 initialize 답의 kinds로 알린다. 그 가운데 literal_kind 하나는 자료에 원래 적혀 있던 표기 꼴의 말을 피하는 데만 쓴다(ko-school: 표기).",
+   "(files) 대괄호를 쓸 수 없는 자리(엑셀 시트 이름)에서는 〔종류번호〕로 적고, 되돌릴 때 같은 표기로 본다."
+  ]
+ },
+ "$defs": {
+  "scope": {
+   "type": "string",
+   "minLength": 1,
+   "maxLength": 200
+  },
+  "texts": {
+   "type": "object",
+   "propertyNames": {
+    "$ref": "#/$defs/id"
+   },
+   "additionalProperties": {
+    "type": "string"
+   }
+  },
+  "fake": {
+   "type": "string",
+   "pattern": "^\\[[^\\[\\]\\s\\d]+[1-9][0-9]{0,5}\\]$",
+   "$comment": "정규식 도구마다 \\p{L}을 다르게 다뤄 느슨하게 적었다. 정확한 꼴은 placeholder.pattern이다."
+  },
+  "fileIn": {
+   "type": "object",
+   "required": [
+    "id",
+    "path",
+    "out"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "$ref": "#/$defs/id"
+    },
+    "path": {
+     "type": "string",
+     "$comment": "PC의 절대 경로"
+    },
+    "name": {
+     "type": "string",
+     "$comment": "사람에게 보이는 원래 이름. 빼면 path의 파일 이름."
+    },
+    "out": {
+     "type": "string",
+     "$comment": "가리개가 새 사본을 쓸 폴더의 절대 경로. 원본과 이미 있는 파일은 덮어쓰지 않는다. 초안의 사본은 확정 전에 모델이 볼 수 없는 곳에 둔다. 실패하면 가리개가 자기가 만든 사본을 치운다."
+    }
+   }
+  },
+  "fileOut": {
+   "type": "object",
+   "required": [
+    "id",
+    "path",
+    "name"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "$ref": "#/$defs/id"
+    },
+    "path": {
+     "type": "string",
+     "$comment": "새 사본의 절대 경로. fileIn.out 바로 아래다. mask가 만든 사본의 파일 이름은 name과 같고, restore가 만든 파일은 이름으로 쓸 수 없는 글자 때문에 다를 수 있다. 초안이면 확정한 뒤에 놓일 자리이고, commit 전에는 파일이 없다. 모델에 건네지 않는다."
+    },
+    "name": {
+     "type": "string",
+     "$comment": "보여도 되는 이름. 파일 이름에 실제 값이 있었으면 가린 이름."
+    },
+    "unread": {
+     "type": "array",
+     "items": {
+      "enum": [
+       "image",
+       "object"
+      ]
+     },
+     "uniqueItems": true,
+     "$comment": "사본에 남아 있지만 글로 읽지 못해 가리지 못한 조각(그림, 끼워 넣은 개체). 이런 사본은 파일째 모델에 보내지 않고 검사한 글만 보낸다. 호스트는 사람에게 알린다. 남긴 것이 없으면 뺀다."
+    }
+   }
+  },
+  "id": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9._-]{1,64}$",
+   "$comment": "호스트가 붙이는 이름. 실제 값(사람 이름, 파일 이름)을 넣지 않는다. 한 요청 안에서 겹치지 않는다."
+  },
+  "words": {
+   "type": "array",
+   "items": {
+    "type": "string",
+    "minLength": 1
+   }
+  },
+  "roster": {
+   "type": "object",
+   "$comment": "teach의 roster가 가리키는 UTF-8 JSON 파일의 꼴. 다른 꼴(엑셀 등)을 더 받을지는 가리개가 정한다.",
+   "properties": {
+    "lists": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "required": [
+       "people"
+      ],
+      "properties": {
+       "people": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "required": [
+          "name"
+         ],
+         "properties": {
+          "name": {
+           "type": "string",
+           "minLength": 1
+          },
+          "number": {
+           "type": [
+            "string",
+            "null"
+           ],
+           "$comment": "학번이나 사번처럼 사람을 가리키는 번호"
+          },
+          "no": {
+           "$comment": "출석번호처럼 차례를 적은 값. 가리지 않는다"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "words": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "$comment": "사람 이름은 아니지만 늘 가릴 말"
+    }
+   }
+  }
+ },
+ "methods": {
+  "initialize": {
+   "side": "host",
+   "params": {
+    "type": "object",
+    "required": [
+     "protocol",
+     "host"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "protocol": {
+      "type": "string",
+      "$comment": "이 판은 0.3. 가리개는 다른 것보다 먼저 판을 보고, 모르는 판이면 unsupported_protocol로 답한다."
+     },
+     "host": {
+      "type": "object",
+      "required": [
+       "name",
+       "version"
+      ],
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "version": {
+        "type": "string"
+       }
+      }
+     },
+     "profiles": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "$comment": "호스트가 바라는 프로파일을 바라는 차례로. 가리개는 지원하는 첫째를 고른다. 빼거나, 비우거나, 지원하는 것이 없으면 가리개의 기본값을 고르고 답의 profile로 알린다."
+     }
+    }
+   },
+   "result": {
+    "type": "object",
+    "required": [
+     "protocol",
+     "guard",
+     "profile",
+     "kinds",
+     "literal_kind",
+     "features"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "protocol": {
+      "const": "0.3"
+     },
+     "guard": {
+      "type": "object",
+      "required": [
+       "name",
+       "version"
+      ],
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "version": {
+        "type": "string"
+       }
+      }
+     },
+     "profile": {
+      "type": "string",
+      "$comment": "고른 프로파일. 프로파일이 없는 가리개는 basic."
+     },
+     "kinds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "minItems": 1
+     },
+     "formats": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^\\.[a-z0-9]+$"
+      },
+      "$comment": "가릴 수 있는 파일 꼴. files 기능이 있으면 꼭 준다. 여기 없는 꼴을 넘기면 unsupported_format."
+     },
+     "extensions": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^[^@\\s/]+/[^@\\s/]+@[1-9][0-9]*$"
+      },
+      "$comment": "규격 밖 기능의 만든이/이름@판 목록. 메서드 이름은 @ 앞부분이다. 생략하면 없다."
+     },
+     "literal_kind": {
+      "type": "string",
+      "$comment": "자료에 원래 적혀 있던 표기 꼴의 말을 피하는 데 쓰는 종류. kinds에 든 것이어야 한다. 이 종류는 개인정보로 세지 않는다."
+     },
+     "features": {
+      "type": "array",
+      "items": {
+       "enum": [
+        "review",
+        "files",
+        "known",
+        "teach",
+        "reapply",
+        "scan",
+        "hints"
+       ]
+      },
+      "uniqueItems": true,
+      "$comment": "지원하는 선택 기능. 핵심만 하는 가리개는 빈 배열."
+     }
+    }
+   }
+  },
+  "scope/open": {
+   "side": "host",
+   "params": {
+    "type": "object",
+    "required": [
+     "scope"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "scope": {
+      "$ref": "#/$defs/scope"
+     }
+    },
+    "$comment": "있던 범위면 이어 쓴다(표기와 번호가 그대로)."
+   },
+   "result": {
+    "type": "object",
+    "required": [
+     "scope",
+     "created"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "scope": {
+      "$ref": "#/$defs/scope"
+     },
+     "created": {
+      "type": "boolean"
+     }
+    }
+   }
+  },
+  "scope/close": {
+   "feature": "review",
+   "side": "host",
+   "params": {
+    "type": "object",
+    "required": [
+     "scope"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "scope": {
+      "$ref": "#/$defs/scope"
+     }
+    },
+    "$comment": "확정하지 않은 초안은 버리고 확정한 짝은 남긴다."
+   },
+   "result": {
+    "type": "object",
+    "additionalProperties": false
+   }
+  },
+  "scope/delete": {
+   "side": "host",
+   "params": {
+    "type": "object",
+    "required": [
+     "scope"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "scope": {
+      "$ref": "#/$defs/scope"
+     }
+    },
+    "$comment": "짝 목록까지 영영 지운다."
+   },
+   "result": {
+    "type": "object",
+    "required": [
+     "deleted"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "deleted": {
+      "type": "boolean"
+     }
+    }
+   }
+  },
+  "mask": {
+   "side": "host",
+   "params": {
+    "type": "object",
+    "required": [
+     "scope"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "scope": {
+      "$ref": "#/$defs/scope"
+     },
+     "marked": {
+      "type": "boolean",
+      "default": false,
+      "$comment": "이 글과 파일이 이 범위에서 이미 가린 것인지. false(원문)면 적혀 있는 표기 꼴의 말은 그 자료의 일부다. true면 내준 표기로 보고 그대로 둔다. 둘이 섞였으면 나눠 부른다."
+     },
+     "texts": {
+      "$ref": "#/$defs/texts"
+     },
+     "files": {
+      "feature": "files",
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/fileIn"
+      }
+     },
+     "draft": {
+      "feature": "review",
+      "type": "boolean",
+      "default": false,
+      "$comment": "true면 짝 목록에 확정하지 않고 draft 이름을 돌려준다. 한 범위에 초안은 하나다. 새 초안을 만들면 앞 초안은 버려진다."
+     },
+     "known": {
+      "feature": "known",
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/scope"
+      },
+      "$comment": "값을 빌려 올 다른 범위. 요청을 시작할 때 그 범위에 확정돼 있던 짝 가운데 이 입력에 나온 값만, 종류와 함께 알아본다. 표기와 free는 가져오지 않고 번호는 이 범위에서 새로 준다."
+     },
+     "hide": {
+      "$ref": "#/$defs/words",
+      "$comment": "꼭 가릴 말. 가리개가 스스로 찾지 못해도 반드시 가린다. 글에 없어도 확정하고 added에 넣으며, 확정하면 범위에 남는다. 표기가 든 말은 넣지 않는다(가리개는 failed로 거절해도 된다)."
+     },
+     "free": {
+      "feature": "review",
+      "$ref": "#/$defs/words",
+      "$comment": "사람이 가리지 말라고 한 말. 이 초안에 쓰고, commit하면 이 범위에만 남는다."
+     },
+     "reapply": {
+      "feature": "reapply",
+      "type": "boolean",
+      "default": false,
+      "$comment": "files는 이 범위에서 이미 가린 사본이다. 내준 표기는 그대로 두고 확정한 짝과 가르친 명단·hide만 파일 이름과 내용(글, 표, JSON의 키와 글과 숫자 값)에 적용한다. 새 값은 찾지 않는다. out에 새 사본을 만들고 호스트는 check를 통과한 사본으로만 바꿔 놓는다. marked와 상관없이 있던 표기를 지키며, known, free와 함께 쓰지 않는다."
+     },
+     "hints": {
+      "feature": "hints",
+      "type": "object",
+      "propertyNames": {
+       "$ref": "#/$defs/id"
+      },
+      "additionalProperties": {
+       "enum": [
+        "typed",
+        "title",
+        "seen"
+       ]
+      },
+      "$comment": "texts의 id마다 붙이는 귀띔. typed는 사람이 방금 친 글, title은 사람이 붙인 제목, seen은 이미 살핀 글(아는 값만 가리고 새 값은 찾지 않아도 된다). texts에 없는 id를 적으면 Invalid params."
+     }
+    },
+    "anyOf": [
+     {
+      "required": [
+       "texts"
+      ],
+      "properties": {
+       "texts": {
+        "minProperties": 1
+       }
+      }
+     },
+     {
+      "required": [
+       "files"
+      ],
+      "properties": {
+       "files": {
+        "minItems": 1
+       }
+      }
+     }
+    ],
+    "if": {
+     "required": [
+      "reapply"
+     ],
+     "properties": {
+      "reapply": {
+       "const": true
+      }
+     }
+    },
+    "then": {
+     "required": [
+      "files"
+     ],
+     "properties": {
+      "files": {
+       "minItems": 1
+      },
+      "draft": {
+       "const": false
+      },
+      "texts": {
+       "maxProperties": 0
+      },
+      "known": {
+       "maxItems": 0
+      },
+      "free": {
+       "maxItems": 0
+      }
+     }
+    }
+   },
+   "result": {
+    "type": "object",
+    "required": [
+     "texts",
+     "added"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "texts": {
+      "$ref": "#/$defs/texts"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/fileOut"
+      },
+      "$comment": "files를 받았으면 꼭 준다."
+     },
+     "added": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/fake"
+      },
+      "$comment": "이번에 새로 내준 표기. 실제 값은 넣지 않는다."
+     },
+     "sensitive": {
+      "type": "boolean",
+      "$comment": "건강, 징계처럼 민감한 내용으로 보이는 말이 있었는지. 이런 판단을 하지 않는 가리개는 뺀다."
+     },
+     "draft": {
+      "type": "string",
+      "$comment": "draft가 true였으면 꼭 준다."
+     },
+     "refused": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "$comment": "free를 받았으면 꼭 준다. 받아들이지 않은 free의 차례(0부터). 확정된 값, known, hide와 부딪치는 말이다. 명단에 있는 이름은 풀 수 있다(그 범위에서만, 명단을 다시 가르치면 다시 가린다). 말 자체는 실제 값일 수 있어 답에 넣지 않는다."
+     }
+    }
+   },
+   "to_model": [
+    "texts의 값(check를 지난 것)",
+    "가린 사본의 내용",
+    "files[].name"
+   ]
+  },
+  "commit": {
+   "feature": "review",
+   "side": "host",
+   "params": {
+    "type": "object",
+    "required": [
+     "scope",
+     "draft"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "scope": {
+      "$ref": "#/$defs/scope"
+     },
+     "draft": {
+      "type": "string"
+     }
+    },
+    "$comment": "사람이 확인한 초안을 한 번 확정한다. 같은 draft로 다시 부르면 처음의 답을 그대로 준다. 초안을 만든 뒤 입력 파일, 짝 목록, 명단, known 범위가 바뀌었으면 stale_draft."
+   },
+   "result": {
+    "type": "object",
+    "required": [
+     "added"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "added": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/fake"
+      }
+     }
+    }
+   }
+  },
+  "discard": {
+   "feature": "review",
+   "side": "host",
+   "params": {
+    "type": "object",
+    "required": [
+     "scope",
+     "draft"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "scope": {
+      "$ref": "#/$defs/scope"
+     },
+     "draft": {
+      "type": "string"
+     }
+    }
+   },
+   "result": {
+    "type": "object",
+    "additionalProperties": false
+   }
+  },
+  "review": {
+   "feature": "review",
+   "side": "person",
+   "params": {
+    "type": "object",
+    "required": [
+     "scope"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "scope": {
+      "$ref": "#/$defs/scope"
+     },
+     "draft": {
+      "type": "string",
+      "$comment": "주면 그 초안에서 새로 가릴 짝만, 안 주면 범위의 모든 짝"
+     },
+     "preview": {
+      "type": "boolean",
+      "default": false,
+      "$comment": "true면 초안의 가린 사본에서 뽑은 글도 준다."
+     }
+    },
+    "dependentRequired": {
+     "preview": [
+      "draft"
+     ]
+    }
+   },
+   "result": {
+    "type": "object",
+    "required": [
+     "pairs"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "pairs": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "fake",
+        "real",
+        "kind"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "fake": {
+         "$ref": "#/$defs/fake"
+        },
+        "real": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string",
+         "$comment": "사람에게 보일 갈래. 표기에 적힌 종류와 다를 수 있다(ko-school의 [학생이름1]은 학생)."
+        }
+       }
+      }
+     },
+     "previews": {
+      "$ref": "#/$defs/texts",
+      "$comment": "preview가 true일 때 파일 id마다 가린 사본에서 뽑은 글만 넣는다."
+     }
+    }
+   }
+  },
+  "teach": {
+   "feature": "teach",
+   "side": "host",
+   "params": {
+    "type": "object",
+    "required": [],
+    "additionalProperties": false,
+    "properties": {
+     "scope": {
+      "$ref": "#/$defs/scope",
+      "$comment": "빼면 모든 범위에 적용한다(명단은 보통 이렇게 넣는다)."
+     },
+     "hide": {
+      "$ref": "#/$defs/words",
+      "$comment": "늘 가릴 말"
+     },
+     "free": {
+      "$ref": "#/$defs/words",
+      "$comment": "가리지 않을 말. scope가 있어야 하고 그 범위에서만 쓴다."
+     },
+     "roster": {
+      "type": "string",
+      "$comment": "명단 파일의 절대 경로. 꼴은 $defs/roster. 새로 넣으면 앞 명단을 통째로 갈고, 빈 문자열이면 명단을 없앤다."
+     }
+    },
+    "$comment": "자료 확인 밖에서 오래 남길 것을 가르친다. 열려 있던 초안은 낡은 것이 된다(stale_draft). 확인하다 고치는 말은 mask의 hide, free로 넘긴다.",
+    "dependentRequired": {
+     "free": [
+      "scope"
+     ]
+    }
+   },
+   "result": {
+    "type": "object",
+    "required": [
+     "refused"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "refused": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "$comment": "받아들이지 않은 free의 차례(0부터). 확정된 값, hide와 부딪치는 말이다(teach는 known을 받지 않는다). 명단에 있는 이름은 풀 수 있다(그 범위에서만, 명단을 다시 가르치면 다시 가린다). 말 자체는 실제 값일 수 있어 답에 넣지 않는다."
+     }
+    }
+   }
+  },
+  "check": {
+   "side": "host",
+   "params": {
+    "type": "object",
+    "required": [
+     "scope"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "scope": {
+      "$ref": "#/$defs/scope"
+     },
+     "texts": {
+      "$ref": "#/$defs/texts"
+     },
+     "files": {
+      "feature": "files",
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "id",
+        "path"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "id": {
+         "$ref": "#/$defs/id"
+        },
+        "path": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "known": {
+      "feature": "known",
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/scope"
+      }
+     }
+    },
+    "$comment": "지금 나갈 내용에 확정된 값이 남았는지 본다. 글, 파일 이름, 파일 속 글과 표를 모두 본다. 새 값을 찾는 일은 하지 않는다.",
+    "anyOf": [
+     {
+      "required": [
+       "texts"
+      ],
+      "properties": {
+       "texts": {
+        "minProperties": 1
+       }
+      }
+     },
+     {
+      "required": [
+       "files"
+      ],
+      "properties": {
+       "files": {
+        "minItems": 1
+       }
+      }
+     }
+    ]
+   },
+   "result": {
+    "type": "object",
+    "required": [
+     "clean",
+     "left"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "clean": {
+      "type": "boolean",
+      "$comment": "false면 호스트는 보내면 안 된다."
+     },
+     "left": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/id"
+      },
+      "$comment": "값이 남아 있던 글이나 파일의 id. 실제 값은 넣지 않는다."
+     }
+    }
+   }
+  },
+  "restore": {
+   "side": "person",
+   "params": {
+    "type": "object",
+    "required": [
+     "scope"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "scope": {
+      "$ref": "#/$defs/scope"
+     },
+     "texts": {
+      "$ref": "#/$defs/texts"
+     },
+     "files": {
+      "feature": "files",
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/fileIn"
+      }
+     }
+    },
+    "anyOf": [
+     {
+      "required": [
+       "texts"
+      ],
+      "properties": {
+       "texts": {
+        "minProperties": 1
+       }
+      }
+     },
+     {
+      "required": [
+       "files"
+      ],
+      "properties": {
+       "files": {
+        "minItems": 1
+       }
+      }
+     }
+    ]
+   },
+   "result": {
+    "type": "object",
+    "required": [
+     "texts",
+     "unknown"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "texts": {
+      "$ref": "#/$defs/texts"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/fileOut"
+      },
+      "$comment": "files를 받았으면 꼭 준다."
+     },
+     "unknown": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/fake"
+      },
+      "$comment": "이 범위에서 내준 적이 없는 표기. 되돌리지 않고 그대로 둔다. 호스트는 이 목록을 모델에 그대로 돌려주지 않는다."
+     }
+    }
+   }
+  },
+  "scan": {
+   "feature": "scan",
+   "side": "host",
+   "params": {
+    "type": "object",
+    "required": [
+     "texts"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "texts": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "$comment": "기억이나 스킬처럼 여러 일에 걸쳐 남을 글",
+      "minItems": 1
+     },
+     "before": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "$comment": "이미 확인한 고치기 전 글. 거기 있던 말은 새로 걸지 않는다."
+     }
+    },
+    "$comment": "여러 일에 걸쳐 남을 글에 사람이나 kinds의 표기가 새로 들었는지 찾는다. 모든 범위에 가르친 명단을 쓴다. before[i]에 이미 있던 말은 걸지 않되, 명단에 있는 이름은 늘 건다."
+   },
+   "result": {
+    "type": "object",
+    "required": [
+     "clean",
+     "bad"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "clean": {
+      "type": "boolean"
+     },
+     "bad": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "$comment": "걸린 글의 차례(0부터). 실제 값은 넣지 않는다."
+     }
+    }
+   }
+  }
+ },
+ "errors": [
+  {
+   "code": -32700,
+   "name": "Parse error",
+   "when": "JSON이 아니다. id는 null."
+  },
+  {
+   "code": -32600,
+   "name": "Invalid Request",
+   "when": "JSON-RPC 2.0 요청이 아니다."
+  },
+  {
+   "code": -32601,
+   "name": "Method not found",
+   "when": "규격에도 알린 확장에도 없는 메서드다."
+  },
+  {
+   "code": -32602,
+   "name": "Invalid params",
+   "when": "JSON-RPC 표준 오류를 그대로 쓴다. 꼭 넣을 인자가 없거나, id가 겹치거나, 글과 파일이 모두 비었을 때."
+  },
+  {
+   "code": -32001,
+   "name": "not_initialized",
+   "when": "initialize 전에 다른 메서드를 불렀다."
+  },
+  {
+   "code": -32002,
+   "name": "unsupported_protocol",
+   "when": "판이 맞지 않는다. data.supported에 받을 수 있는 판을 배열로 준다."
+  },
+  {
+   "code": -32003,
+   "name": "unknown_scope",
+   "when": "열지 않았거나 지운 범위다."
+  },
+  {
+   "code": -32004,
+   "name": "unsupported_format",
+   "when": "가릴 수 없는 파일 종류다. 호스트는 그 파일을 보내지 않는다."
+  },
+  {
+   "code": -32005,
+   "name": "unreadable_part",
+   "when": "가릴 수 있는 종류지만 그 안에 읽지 못했고 지우거나 unread로 알릴 수도 없는 조각이 있거나, 읽었지만 다 가리지 못했다. 호스트는 그 파일을 보내지 않는다."
+  },
+  {
+   "code": -32006,
+   "name": "stale_draft",
+   "when": "초안이 바뀌었거나 버려졌거나 없다. 다시 mask(draft)부터 한다."
+  },
+  {
+   "code": -32007,
+   "name": "busy",
+   "when": "같은 범위에 다른 요청이 돌고 있다. 아무것도 바뀌지 않았으니 다시 해도 된다."
+  },
+  {
+   "code": -32008,
+   "name": "failed",
+   "when": "그 밖의 안쪽 실패."
+  },
+  {
+   "code": -32009,
+   "name": "file_error",
+   "when": "파일이 없거나 읽지 못했거나 사본을 만들지 못했다."
+  },
+  {
+   "code": -32010,
+   "name": "unsupported_feature",
+   "when": "규격에 있지만 이 가리개가 features에 알리지 않은 메서드나 인자다. 호스트는 그것 없이 다시 부르거나 보내지 않는다."
+  }
+ ],
+ "rules": [
+  "가리개가 답하지 않거나 오류를 내면 호스트는 보내지 않는다. 기다리는 시간은 호스트가 정한다. 답을 받지 못한 호스트는 가리개가 다시 답하기 전에는 보내지 않는다. 가리개를 새로 띄웠으면 initialize와 scope/open부터 한다.",
+  "오류의 message는 위 이름 그대로이고, data는 요청 id와 supported(-32002, 판 이름의 배열)만 든 객체다. 확정한 값과 파일 경로를 넣지 않는다. 여러 가지가 틀렸으면 요청의 꼴, initialize를 했는지, 있는 메서드인지, 알린 기능인지, 인자, 범위의 차례로 먼저 걸린 것을 답한다. initialize는 판부터 본다.",
+  "호스트는 review와 restore의 답을 기록(log)에 남기지 않는다.",
+  "한 범위의 요청은 하나씩 차례로 한다. 다른 범위의 요청은 함께 보내도 되고 답의 차례는 보낸 차례와 다를 수 있으니 id로 짝짓는다. 범위마다 초안은 하나다.",
+  "새 짝이 확정되면 호스트는 사람의 다음 말을 보내기 전에 이미 보낸 글과 놓아 둔 사본을 check에 다시 넣어 본다. 하던 답은 멈추지 않아도 된다. 값이 나간 적이 있으면 다음 말부터 새 대화로 열고(지난 대화는 다시 가려 check를 통과한 글만 붙인다) 범위는 그대로 쓴다. 사본에 값이 남았으면 원본에서 다시 mask하거나 reapply해 check를 통과한 사본으로 바꾼다. 확정하는 mask나 commit의 답을 받지 못했으면, 같은 메서드와 인자로 한 번 다시 하거나(id는 새로 붙인다) 그 일을 그만두되 added가 비어 있어도 새 짝이 확정된 것으로 보고 같은 일을 한다.",
+  "답을 조각으로 받는 호스트는 줄이 끝날 때마다 그 줄을 restore해도 된다. 줄 가운데서 끊어 되돌리지 않는다.",
+  "restore는 이 범위에서 내준 표기만 한 번 되돌린다. 되돌린 값 속의 표기를 다시 되돌리지 않는다. literal_kind는 맨 나중에 되돌린다.",
+  "(files, reapply) 가리개는 확정한 값이 글로 읽은 자리에 남은 사본을 내주지 않는다. 다 바꿀 수 없으면 unreadable_part로 거절한다. 가리개는 파일 안에서 글로 읽지 못한 조각을 사본에서 지우거나, 사본에 남기고 unread로 알리거나, unreadable_part로 거절한다. 셋 가운데 하나를 하지 않고 넘어가지 않는다. 문서의 미리보기 그림과 만든 사람 같은 문서 속성은 반드시 지운다. 인쇄기 설정처럼 문서의 내용이 아닌 조각은 unread로 알리지 않아도 된다.",
+  "(files) 표에서는 칸의 꼴을 지킨다. 숫자 칸의 수에 가릴 값이 있으면 그 수 전체를 표기 하나로 바꾼다(87.5와 87.50은 같은 수다). 원래 숫자 칸에 홀로 있던 표기만 숫자로 되돌리고, 글자로 적힌 학번의 앞자리 0과 날짜 칸을 그대로 살린다. 문장 속의 표기는 글자로 되돌린다. 앞자리 0이 없는 같은 수가 숫자 칸과 글자 칸에 함께 있으면 둘 다 숫자로 되돌려도 된다. JSON의 숫자 값도 같다.",
+  "보호를 끄는 것은 사람이 일마다 고르는 것이다. 보호를 끈 일에서 호스트는 가리개를 거치지 않고 그대로 보내며, 가리개는 그것을 막지 않는다. 그래서 규격은 보호를 끈 일의 메시지를 따로 두지 않는다.",
+  "확장은 호스트만 부르고 모델 도구로 내지 않는다. 호스트는 아는 이름과 판만 부른다. 보호에 필요한 확장이 없으면 보내지 않고, 편의 기능이면 그 기능만 끈다.",
+  "원문(marked가 false)에 적혀 있던 표기 꼴의 말은 그 글의 일부다. 가리개는 그 표기를 이미 내줬으면 literal_kind로 바꾸고, 아직 내주지 않았으면 그대로 두되 그 범위에서 다시는 내주지 않는다. 어느 쪽이든 되돌리면 원래 말이 나온다. 이미 가린 글(marked가 true)에 있는 표기는 그대로 두고, 표기에 붙은 말을 새 값으로 잘못 보지 않는다. 내준 적 없는 표기는 marked가 true여도 그대로 두고 다시는 내주지 않는다.",
+  "글과 파일의 id에는 뜻이 없다. 가리개는 id를 보고 다르게 다루지 않는다. 메시지의 id, 범위 이름, 글과 파일의 id에는 실제 값을 넣지 않는다.",
+  "확정한 짝은 가리개를 껐다 켜도 남는다. 같은 범위를 다시 열면 같은 값에 같은 표기를 준다. 새 연결에서는 쓰던 범위도 scope/open으로 다시 연다. 열지 않은 범위는 지울 때도 unknown_scope다.",
+  "JSON 같은 꼴 있는 글을 되돌릴 때 호스트는 풀어서 글 값마다 restore한 뒤 다시 싼다. 되돌린 값에 따옴표나 줄바꿈이 있을 수 있다.",
+  "호스트가 표준 입력을 닫으면 가리개는 확정하지 않은 초안을 버리고 끝낸다. 표준 출력에는 답만 쓴다. 호스트는 가리개의 표준 오류를 기록하지 않는다.",
+  "호스트는 모델에 보이는 파일 이름도 check의 texts에 넣어 본다.",
+  "사람이 받는 답과 결과 파일은 되돌린 것이어야 한다. 화면의 글을 바꿀 수 없는 에이전트는 되돌린 답을 볼 다른 길을 준다. 가리기만 하는 연결은 RPP를 지킨다고 하지 않는다.",
+  "요청에는 id를 꼭 넣는다. id가 없는 메시지에는 답하지 않는다.",
+  "가릴 말끼리 겹쳐도 확정한 값이 통째로 남지 않고, 되돌리면 원래 글이 나온다. 겹친 자리를 하나로 묶어 가리기를 권한다.",
+  "check는 내준 표기의 속을 보지 않는다. clean은 확정한 값이 남지 않았다는 뜻이고, 가리개가 찾지 못한 값이 없다는 뜻은 아니다.",
+  "added, left, unknown에는 같은 것을 두 번 넣지 않는다. 받지 않은 files와 free에 대한 답(files, refused)은 빼거나 빈 배열로 준다.",
+  "표기 뒤의 조사를 맞추는 일은 핵심이 아니다. 프로파일이 따로 정할 수 있다.",
+  "hide에 넣은 말은 다른 글자에 붙어 있어도 가린다. 한 글자 말이 낱말의 일부이거나 수가 더 긴 수의 일부이면 두어도 된다.",
+  "가리개가 스스로 찾았거나 명단에서 안 말이 다른 글자에 붙어 있을 때 어디까지 같은 말로 볼지는 가리개가 정한다. mask와 check는 같은 기준을 쓴다. 어디서나 가려야 하는 말은 hide로 넣는다.",
+  "호스트는 조립한 요청 전체를 check한다. 앱이 미리 지어 둔 고정 안내문은 뺄 수 있지만, 거기 끼워 넣은 값은 하나도 빼지 않는다.",
+  "가리개는 한 범위에서 한 번 살핀 글을 다시 받으면 새 값을 다시 찾지 않고 확정한 값과 hide만 가리기를 권한다.",
+  "내준 적 없는 표기 속에 확정한 값이 있으면 값을 지키는 것이 먼저다. 그 값을 가리거나 failed로 거절한다."
+ ]
+}

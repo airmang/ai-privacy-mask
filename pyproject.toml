@@ -8,7 +8,7 @@ version = "0.1.1"
 description = "폴더의 학생 이름과 번호를 가린 채 Claude Code나 Codex를 여는 명령"
 readme = "README.md"
 license = "AGPL-3.0-only"
-license-files = ["LICENSE", "NOTICE.md", "rpp_open/names/LICENSE"]
+license-files = ["LICENSE", "NOTICE.md", "rpp/LICENSE", "rpp_open/names/LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "jsonschema>=4.18",

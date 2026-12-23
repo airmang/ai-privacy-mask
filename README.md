@@ -78,7 +78,7 @@ Codex로 열려면 `--app codex`를 붙입니다. 앱에 넘길 것은 `--` 뒤�
 
 ## 다른 가리개 끼우기
 
-가리개와는 RPP(Reversible Pseudonymization Protocol) 0.3으로 말합니다. 같은 규격을 따르는 가리개라면 `--guard "<명령>"`으로 바꿔 끼울 수 있습니다. 거꾸로 여기 든 가리개만 다른 에이전트에 붙일 때는 `rpp_open/guard.py --home <폴더>`를 자식 프로세스로 띄웁니다.
+가리개와는 RPP(Reversible Pseudonymization Protocol) 0.3으로 말합니다. 규격, 시험기, 예제는 [rpp](rpp) 폴더에 있습니다. 같은 규격을 따르는 가리개라면 `--guard "<명령>"`으로 바꿔 끼울 수 있습니다. 거꾸로 여기 든 가리개만 다른 에이전트에 붙일 때는 `rpp_open/guard.py --home <폴더>`를 자식 프로세스로 띄웁니다.
 
 ## 의견을 구합니다
 
@@ -86,10 +86,16 @@ Codex로 열려면 `--app codex`를 붙입니다. 앱에 넘길 것은 `--` 뒤�
 
 ## 라이선스
 
-[AGPL-3.0](LICENSE). 이름 찾기 모델은 Apache-2.0이고, 출처는 [NOTICE.md](NOTICE.md)에 있습니다.
+| 자리 | 라이선스 |
+|---|---|
+| [rpp](rpp) 폴더(규격, 시험기, 예제)와 `rpp_open/protocol.json` | [Apache-2.0](rpp/LICENSE) |
+| 이름 찾기 모델 `rpp_open/names` | Apache-2.0. 출처는 [NOTICE.md](NOTICE.md) |
+| 그 밖의 모두 | [AGPL-3.0](LICENSE) |
+
+규격만 가져다 자기 에이전트나 가리개를 만들 때는 AGPL이 걸리지 않습니다.
 
 ## English summary
 
 `rpp-open` opens Claude Code or Codex on a masked copy of a folder. Korean student names, student numbers and phone numbers become placeholders such as `[학생1]` before anything is sent, and result files get the real values back. Detection runs locally and is built for Korean school documents only.
 
-It misses names: 7.5% of 2,017 names in 369 synthetic documents without a roster, 2.2% with a full one. Real documents may differ. The table that links names to placeholders is stored unencrypted in `~/.aegis`. Any guard that speaks RPP 0.3 can be plugged in with `--guard`. This package has been run end to end with Claude Code on Windows; opening Codex with it has not been tested yet. Licensed under AGPL-3.0; the name model is Apache-2.0.
+It misses names: 7.5% of 2,017 names in 369 synthetic documents without a roster, 2.2% with a full one. Real documents may differ. The table that links names to placeholders is stored unencrypted in `~/.aegis`. Any guard that speaks RPP 0.3 can be plugged in with `--guard`. This package has been run end to end with Claude Code on Windows; opening Codex with it has not been tested yet. The specification, conformance tests and examples are in [rpp](rpp/README.en.md) under Apache-2.0, as is the name model. Everything else is AGPL-3.0.
