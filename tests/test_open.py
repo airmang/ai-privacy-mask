@@ -1,0 +1,64 @@
+"""깔린 rpp-open 명령을 가짜 claude와 함께 끝까지 돌린다. 이름과 번호는 모두 지어낸 것이다."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+from openpyxl import Workbook, load_workbook
+
+APP = '''
+import json, os, sys
+from pathlib import Path
+from urllib.request import ProxyHandler, Request, build_opener
+
+args = sys.argv[1:]
+hook = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["hooks"]["UserPromptSubmit"][0]["hooks"][0]
+
+
+def ask(event):
+    request = Request(hook["url"], json.dumps(event).encode(), {"Authorization": "Bearer " + os.environ["AEGIS_TOKEN"]})
+    return json.loads(build_opener(ProxyHandler({})).open(request).read())
+
+
+from openpyxl import load_workbook
+seen = {str(p): [[c.value for c in row] for row in load_workbook(p).active] if p.suffix == ".xlsx" else p.read_text(encoding="utf-8")
+        for p in Path().rglob("*") if p.is_file()}
+said = ask({"hook_event_name": "UserPromptSubmit", "prompt": "김민준 학생 어머니께 보낼 글을 써 줘. 전화는 010-1234-5678이야.", "session_id": "s"})
+name = next(row[1] for rows in seen.values() if isinstance(rows, list) for row in rows if row[0] != "학번")
+Path("안내문.txt").write_text(name + " 학생 안내문", encoding="utf-8")
+Path(os.environ["SEEN"]).write_text(json.dumps([args, seen, said], ensure_ascii=False), encoding="utf-8")
+'''
+
+
+def test_nothing_real_goes_out_and_results_come_back(tmp_path):
+    folder, tools, log = tmp_path / "자료", tmp_path / "bin", tmp_path / "본 것.json"
+    folder.mkdir()
+    tools.mkdir()
+    book = Workbook()
+    for row in [["학번", "이름"], ["30201", "김민준"], ["30202", "이서연"]]:
+        book.active.append(row)
+    book.save(folder / "성적.xlsx")
+    (folder / "상담.txt").write_text("이서연 학생 상담. 김민준 학생과 다툼.\n", encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in folder.iterdir()}
+    (tools / "app.py").write_text(APP, encoding="utf-8")
+    if os.name == "nt":
+        (tools / "claude.cmd").write_text(f'@"{sys.executable}" "{tools / "app.py"}" %*\n')
+    else:
+        (tools / "claude").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{tools / "app.py"}" "$@"\n')
+        (tools / "claude").chmod(0o755)
+
+    command = shutil.which("rpp-open")
+    assert command, "rpp-open이 깔려 있지 않습니다."
+    env = {**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"], "SEEN": str(log), "PYTHONUTF8": "1"}
+    done = subprocess.run([command, str(folder), "--home", str(tmp_path / "home"), "--", "-p", "이서연 학생 기록을 요약해 줘"],
+                          env=env, capture_output=True, text=True, encoding="utf-8", timeout=300)
+    assert done.returncode == 0, done.stderr
+    args, seen, said = json.loads(log.read_text(encoding="utf-8"))
+    sent = json.dumps([args[-1], seen, said], ensure_ascii=False)
+    assert len(seen) == 2 and said["decision"] == "block"
+    assert not [word for word in ("김민준", "민준", "이서연", "서연", "30201", "30202", "1234-5678") if word in sent]
+    assert (folder / "AI 결과/안내문.txt").read_text(encoding="utf-8") == "김민준 학생 안내문"
+    assert {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()} == before
+    assert load_workbook(folder / "성적.xlsx").active["B2"].value == "김민준"

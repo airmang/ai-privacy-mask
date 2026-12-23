@@ -1,0 +1,574 @@
+"""가린 자료 방. 폴더의 자료를 가린 사본으로 놓고, AI 앱의 훅에 답하고, 결과를 진짜 값으로 되돌려 원래 폴더에 둔다.
+
+어느 앱에 붙이든 이 파일이 가리는 일을 모두 한다. 앱마다 다른 것(여는 법, 훅 답의 꼴)은 run.py에 있다.
+
+왜 사본인가: 훅만으로 진짜 파일을 가리면 Claude Code의 고치기 도구는 훅보다 먼저 파일과 맞대 보아 가명을 찾지 못하고,
+실패한 명령의 출력은 바꿀 길이 없어 이름이 그대로 나간다(2.1.357에서 확인). 디스크에 진짜 이름이 없으면 둘 다 생기지 않는다.
+"""
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HERE = Path(__file__).resolve().parent
+BESIDE = HERE / "guard.py"  # 따로 까는 묶음(aegis/package)에서는 바로 옆에 있다
+GUARD = [sys.executable, str(BESIDE if BESIDE.exists() else HERE.parents[1] / "app/engine/guard.py")]
+RESULTS = "AI 결과"
+PICTURES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".pdf"}
+CODE = {".py", ".js", ".mjs", ".ts", ".sh", ".ps1", ".bat", ".pyc"}  # AI가 일하며 짠 것은 결과가 아니다
+YES = {"ㅇ", "응", "네", "예", "ㅇㅇ", "보내", "보내기", "y", "yes"}
+TEXT = {".txt", ".md", ".csv"}  # 파일을 못 다루는 가리개에도 글로 넘길 수 있는 것. json은 숫자로 적힌 학번을 표시로 바꾸면 깨져서 뺀다
+STUCK = "진짜 이름으로 되돌리지 못해 옮기지 못했습니다"
+UNSEEN = "(그림은 가릴 수 없어 보여 주지 않습니다)"
+WIPED = "(가리지 못해 지운 내용)"
+GIVEN = "선생님이 친 말에서 개인정보만 표시로 바꾼 것이다."
+GUIDE = """이 폴더의 자료는 개인정보를 가린 사본이다. {marks} 같은 대괄호 표시는 실제 이름과 번호를 대신한다.
+표시는 글자 그대로 쓴다. 풀어 쓰거나, 번호를 바꾸거나, 표시와 조사 사이에 다른 글자를 넣지 않는다.
+같은 표시는 같은 값이다. 그 밖에는 번호가 같아도 이어진 값이 아니다. 어느 학생의 전화인지는 번호가 아니라 같은 줄에 적힌 것으로 안다.{note}
+화면에 보이는 글과 이 폴더에 만들거나 고친 파일의 표시는 선생님 PC에서 진짜 값으로 되돌아가므로, 진짜 이름을 묻거나 찾지 않는다.
+결과 파일은 이 폴더에 저장한다. 차례가 끝나면 저절로 선생님 폴더로 옮겨진다. 폴더 밖의 파일은 읽지 않는다.
+선생님이 원래 폴더나 그 안의 파일을 말하면 이 폴더의 같은 이름 사본을 뜻한다. 직접 열라고 해도 사본을 열어 답한다. 자료는 같고 이름만 가려져 있다.
+'AI 결과' 폴더에는 지난번까지 만든 결과가 있다. 지난 결과를 이어서 고칠 때는 그 폴더의 파일을 고친다.
+.hwpx, .xlsx, .pptx는 파이썬(python-hwpx, openpyxl, python-pptx)으로 읽고 쓸 수 있다."""
+
+
+class Fault(Exception):
+    pass
+
+
+class Guard:
+    """RPP 가리개를 자식 프로세스로 띄우고 한 줄에 한 메시지씩 주고받는다. 규격대로 답하는 가리개면 무엇이든 된다."""
+
+    def __init__(self, command):
+        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        self.count = 0
+
+    def call(self, method, params):
+        self.count += 1
+        try:
+            print(json.dumps({"jsonrpc": "2.0", "id": self.count, "method": method, "params": params}, ensure_ascii=False), file=self.process.stdin, flush=True)
+            answer = json.loads(self.process.stdout.readline())
+        except (OSError, ValueError) as error:
+            raise Fault("가리개가 답하지 않습니다.") from error
+        if answer["id"] != self.count:
+            raise Fault("가리개가 다른 물음에 답했습니다.")
+        if "result" not in answer:
+            raise Fault(answer["error"]["message"])
+        return answer["result"]
+
+    def close(self):
+        self.process.stdin.close()
+        self.process.wait(10)
+
+
+def digest(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def is_picture(text):
+    """그림을 글자로 적은 것(base64)인지. 첫머리의 표식으로만 안다."""
+    text = re.sub(r"^\s*data:image/[^,]*,", "", text)
+    return text.startswith(("iVBORw0KGgo", "/9j/", "R0lGOD", "UklGR")) and re.fullmatch(r"[A-Za-z0-9+/=\s]+", text)
+
+
+def shows_picture(path):
+    """열면 AI에게 그림으로 보일 파일인지. 이름을 바꾼 것도 첫머리로 안다."""
+    if path.suffix.lower() in PICTURES:
+        return True
+    if not path.is_file():
+        return False
+    with path.open("rb") as file:
+        return file.read(12).startswith((b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"RIFF", b"BM", b"%PDF"))
+
+
+def plain(text):
+    """json이 \\uac00처럼 적은 글자를 풀어 적는다. 뜻은 같고, 글로만 보는 가리개도 이름과 표시를 알아본다."""
+    return re.sub(r"(?<!\\)((?:\\\\)*)\\u([0-9a-fA-F]{4})", lambda m: m[1] + char if "\u00a0" < (char := chr(int(m[2], 16))) < "\ud800" else m[0], text)
+
+
+def is_text(path):
+    try:
+        path.read_text(encoding="utf-8-sig")
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+def vacant(path):
+    """이미 있는 파일을 덮지 않는 자리."""
+    target, n = path, 1
+    while target.exists():
+        n += 1
+        target = path.with_name(f"{path.stem} ({n}){path.suffix}")
+    return target
+
+
+class Room:
+    def __init__(self, folder, home, app, guard=GUARD):
+        self.folder, home = Path(folder).resolve(), Path(home).resolve()
+        self.scope = hashlib.sha256(str(self.folder).encode()).hexdigest()[:12]
+        other = "" if guard == GUARD else "-" + hashlib.sha256(json.dumps(guard).encode()).hexdigest()[:8]  # 가리개마다 이름표가 달라 사본도 따로 둔다
+        self.base = home / "rooms" / (self.scope + other)
+        self.work = self.base / "work"
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.home = home
+        self.state_file = self.base / "state.json"
+        self.state = json.loads(self.state_file.read_text(encoding="utf-8")) if self.state_file.exists() else {"in": {}, "base": {}}
+        self.news = {}  # 선생님께 아직 알리지 않은 것. 말머리마다 파일
+        self.placed = {}  # 이 창에서 놓은 결과. 이것만 새 판으로 바꾸고, 다른 파일은 덮지 않는다
+        self.lock = threading.RLock()  # 훅은 한꺼번에 여럿 온다. 이름표는 한 번에 하나만 고친다
+        self.pending, self.doubt, self.wanted = None, False, []
+        self.direct, self.left, self.outbox = False, "", {}  # direct: 가린 말을 묻지 않고 앱에 따로 건넬 수 있는 창
+        self.guard = Guard([*guard, "--home", str(home / ("guard" + other))])
+        about = self.guard.call("initialize", {"protocol": "0.3", "host": {"name": app, "version": "0.1"}})
+        self.features = set(about["features"])
+        self.formats = set(about["formats"]) if "files" in self.features else TEXT
+        self.guide = GUIDE.format(marks=", ".join(f"[{kind}1]" for kind in about["kinds"] if kind != about["literal_kind"]),
+                                  note=" [학생1]과 [학생이름1]은 같은 사람이다." if about["profile"] == "ko-school" else "")
+        self.guard.call("scope/open", {"scope": self.scope})
+
+    def save(self):
+        temp = self.state_file.with_suffix(".tmp")
+        temp.write_text(json.dumps(self.state, ensure_ascii=False, indent=1), encoding="utf-8")
+        temp.replace(self.state_file)
+
+    def files(self):
+        return [p for p in sorted(self.work.rglob("*")) if p.is_file() and not any(part.startswith(".") or part == "__pycache__" for part in p.relative_to(self.work).parts)]
+
+    # ── 글 ──────────────────────────────────────────────────────────────
+
+    def look(self, texts, marked=True, hide=()):
+        """marked는 이미 준 표시가 섞여 있을 수 있는 글인지. 도구의 출력과 선생님이 화면을 보고 친 말이 그렇다."""
+        out = self.guard.call("mask", {"scope": self.scope, "marked": marked, "texts": texts, "hide": list(hide)})
+        for key in self.guard.call("check", {"scope": self.scope, "texts": out["texts"]})["left"]:
+            out["texts"][key] = WIPED
+        return out
+
+    def mask(self, texts):
+        out = self.look(texts)
+        if out["added"]:
+            self.reapply()
+        return out["texts"]
+
+    def hide(self, words):
+        """꼭 가릴 말. 어느 가리개든 한 번 넘기면 이 폴더에서는 늘 가린다."""
+        self.wanted += words  # 답을 받지 못하면 다음에 다시 넘긴다
+        self.look({"0": "-"}, hide=self.wanted)
+        self.wanted = []
+
+    def learn(self, path):
+        """학생 명단(머리글에 '이름'이 있는 표). 명단을 배우지 못하는 가리개에는 거기 적힌 이름과 번호를 꼭 가릴 말로 넘긴다."""
+        if "teach" in self.features:
+            self.guard.call("teach", {"scope": self.scope, "roster": str(path)})
+            return
+        if path.suffix.lower() != ".csv":
+            raise Fault("이 가리개에는 csv 명단만 넣을 수 있습니다.")
+        try:
+            with path.open(encoding="utf-8-sig", newline="") as file:
+                head, *rows = [[cell.strip() for cell in row] for row in csv.reader(file) if row]
+            names = [row[head.index("이름")] for row in rows]
+        except (ValueError, IndexError) as error:  # UTF-8이 아닌 것도 ValueError다
+            raise Fault("'이름' 칸이 있는 UTF-8 csv가 아닙니다.") from error
+        self.hide(dict.fromkeys(word for word in [*names, *(name[1:] for name in names if len(name) == 3), *(cell for row in rows for cell in row)] if len(word) > 1))
+
+    def restore(self, text):
+        return self.guard.call("restore", {"scope": self.scope, "texts": {"text": text}})["texts"]["text"]
+
+    # ── 파일 ────────────────────────────────────────────────────────────
+
+    def copies(self, files, room, **more):
+        """[(자리, 원본)]을 가려 임시 자리에 만든다. {자리: 만든 것}을 돌려주고, 못 만든 것은 거기 없다."""
+        def put_texts(some):
+            texts = {}
+            for n, (_, path) in enumerate(some):
+                try:
+                    texts[str(n)], texts[f"n{n}"] = path.read_text(encoding="utf-8-sig"), path.stem
+                except UnicodeDecodeError as error:
+                    raise Fault("읽지 못했습니다.") from error
+            out, done = self.look(texts, marked="reapply" in more)["texts"], {}
+            for n, (key, path) in enumerate(some):
+                if WIPED in (out[str(n)], out[f"n{n}"]):
+                    raise Fault("다 가리지 못했습니다.")
+                target = Path(room) / hashlib.sha256(str(key).encode()).hexdigest()[:16]
+                target.write_text(out[str(n)], encoding="utf-8")
+                done[key] = {"path": str(target), "name": out[f"n{n}"] + path.suffix}
+            return done
+
+        def put(some):
+            if "files" not in self.features or "reapply" in more and "reapply" not in self.features:
+                return put_texts(some)
+            made = self.guard.call("mask", {"scope": self.scope, **more, "files": [
+                {"id": str(n), "path": str(path), "out": str(Path(room) / hashlib.sha256(str(key).encode()).hexdigest()[:16])} for n, (key, path) in enumerate(some)]})["files"]
+            return {key: item for (key, _), item in zip(some, made)}
+        if not files:
+            return {}
+        try:
+            return put(files)
+        except Fault:  # 하나가 깨졌다고 모두 못 여는 일이 없게 하나씩 다시 한다
+            done = {}
+            for one in files:
+                try:
+                    done |= put([one])
+                except Fault:
+                    pass  # 놓이지 않은 것은 부르는 쪽이 안다
+            return done
+
+    def folders(self, paths, marked=True):
+        """폴더 이름마다 가린 이름."""
+        names = sorted({part for path in paths for part in path.parent.parts} - {RESULTS})
+        return {RESULTS: RESULTS} | (dict(zip(names, self.look({str(n): name for n, name in enumerate(names)}, marked)["texts"].values())) if names else {})
+
+    def reapply(self):
+        """새로 안 이름이 먼저 놓은 사본에 남아 있으면 마저 가리고, 살펴서 깨끗하지 않은 파일은 뺀다. 바뀐 것이 있었는지 돌려준다."""
+        left, changed = self.unclean(), False  # 모두 다시 가리면 자료가 많을 때 십몇 초가 든다. 살피는 것은 1초가 안 된다
+        if not left:
+            return False
+        files = [p for p in left if p.suffix.lower() in self.formats]
+        with tempfile.TemporaryDirectory(dir=self.base) as room:
+            made = self.copies([(p.relative_to(self.work), p) for p in files], room, reapply=True)
+            masked = self.folders(made)
+            for rel, item in made.items():
+                old = self.work / rel
+                target = self.work.joinpath(*(masked[part] for part in rel.parent.parts), item["name"])
+                stamp = digest(old)
+                if target != old or digest(Path(item["path"])) != stamp:
+                    changed = True
+                    old.unlink()
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target = vacant(target)
+                    shutil.move(item["path"], target)
+                    self.moved(str(rel), str(target.relative_to(self.work)), stamp)
+        out = self.unclean()
+        if out:
+            changed = True
+            self.collect()  # AI가 고친 것이면 결과부터 옮긴다
+            for path in out:
+                self.take_out(path)
+        self.prune()
+        if changed:
+            self.save()
+        return changed
+
+    def unclean(self):
+        """AI 자리의 파일 가운데 아는 값이 남았거나 살피지 못한 것."""
+        def left(kind, items):
+            """items는 {파일: 살필 것}. 한꺼번에 살피지 못하면 하나씩 본다."""
+            keys = list(items)
+            try:
+                return [keys[int(n)] for n in self.guard.call("check", {"scope": self.scope, kind: (
+                    [{"id": str(n), "path": str(p)} for n, p in enumerate(keys)] if kind == "files" else {str(n): t for n, t in enumerate(items.values())})})["left"]] if keys else []
+            except Fault:
+                if len(keys) > 1:
+                    return [p for key in keys for p in left(kind, {key: items[key]})]
+                return [] if kind == "files" and is_text(keys[0]) else keys  # 쓰다 만 json은 글로만 본다
+        def text(path):
+            """이름과 글. AI가 만든 그림이나 PDF는 안을 볼 길이 없어 이름만 본다."""
+            name = str(path.relative_to(self.work)).replace("_", " ")
+            try:
+                return name + "\n" + plain(path.read_text(encoding="utf-8-sig"))
+            except UnicodeDecodeError:
+                return name
+        files = self.files()
+        return list(dict.fromkeys(left("files", {p: p for p in files if "files" in self.features and p.suffix.lower() in self.formats}) + left("texts", {p: text(p) for p in files})))
+
+    def take_out(self, path):
+        """AI 자리에서 뺀다. 원본의 사본이거나 이미 옮긴 결과면 지우고, 아니면 따로 둔다."""
+        rel = str(path.relative_to(self.work))
+        if digest(path) != self.state["base"].get(rel):
+            aside = self.base / "따로 둔 것"
+            aside.mkdir(exist_ok=True)
+            aside = vacant(aside / path.name)
+            shutil.copyfile(path, aside)
+            self.tell("이름이 남아 있어 따로 두었습니다", str(aside))
+        self.drop(rel)
+
+    def tell(self, head, name):
+        self.news.setdefault(head, {})[name] = None
+
+    def report(self):
+        """알릴 것을 한 번만 돌려준다."""
+        news, self.news = self.news, {}
+        return "\n".join(f"{head}: {', '.join(names)}" for head, names in news.items() if names)
+
+    def moved(self, old, new, stamp):
+        """가리개가 고친 것은 AI의 결과가 아니다. AI가 손대지 않은 사본이면 고친 것을 새 기준으로 삼는다."""
+        fresh = digest(self.work / new)
+        base = self.state["base"].pop(old, None)
+        if base:
+            self.state["base"][new] = fresh if base == stamp else base
+        if old in self.placed:
+            self.placed[new] = self.placed.pop(old)
+        for entry in self.state["in"].values():
+            if entry["room"] == old:
+                entry.update({"room": new, "stamp": fresh if entry["stamp"] == stamp else entry["stamp"]})
+
+    def drop(self, rel):
+        (self.work / rel).unlink(missing_ok=True)
+        self.state["base"].pop(rel, None)
+        self.state["in"] = {source: item for source, item in self.state["in"].items() if item["room"] != rel}
+
+    def prune(self):
+        """빈 폴더를 치운다. 폴더 이름도 이름일 수 있다."""
+        for path in sorted((p for p in self.work.rglob("*") if p.is_dir() and not p.is_symlink()), reverse=True):
+            if not any(path.iterdir()):
+                path.rmdir()
+
+    def bring(self):
+        """폴더의 자료를 가린 사본으로 놓는다. 지난 'AI 결과'도 보통 자료처럼 놓는다. (새로 놓은 수, 못 놓은 파일)을 돌려준다."""
+        self.collect()
+        found, skipped = {}, []
+        for path in sorted(self.folder.rglob("*")):
+            rel = path.relative_to(self.folder)
+            if not path.is_file() or path.is_symlink() or any(p.startswith((".", "~$")) for p in rel.parts):
+                continue
+            if path.suffix.lower() in self.formats:
+                found[str(rel)] = digest(path)
+            elif rel.parts[0] != RESULTS:
+                skipped.append(str(rel))
+        # 원본도 사본도 그대로인 것만 남기고 새로 놓는다. 결과로 옮기지 못한 파일은 지우지 않는다.
+        self.state["in"] = {rel: item for rel, item in self.state["in"].items()
+                            if found.get(rel) == item["source"] and (self.work / item["room"]).is_file() and digest(self.work / item["room"]) == item["stamp"]}
+        keep = {item["room"] for item in self.state["in"].values()}
+        for path in self.files():
+            rel = str(path.relative_to(self.work))
+            if rel not in keep and digest(path) == self.state["base"].get(rel):
+                self.drop(rel)
+        fresh = [Path(rel) for rel in found if rel not in self.state["in"]]
+        with tempfile.TemporaryDirectory(dir=self.base) as room:
+            placed = self.copies([(rel, self.folder / rel) for rel in fresh], room)
+            masked = self.folders(placed, marked=False)
+            for rel, item in placed.items():
+                if item.get("unread"):
+                    self.tell("글만 가렸고, 살필 수 없는 그림 따위는 AI에게 보여 주지 않습니다", str(rel))
+                target = self.work.joinpath(*(masked[part] for part in rel.parent.parts), item["name"])
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target = vacant(target)
+                shutil.move(item["path"], target)
+                at, stamp = str(target.relative_to(self.work)), digest(target)
+                self.state["in"][str(rel)], self.state["base"][at] = {"source": found[str(rel)], "room": at, "stamp": stamp}, stamp
+        self.reapply()  # 나중에 읽은 자료에서 안 이름이 먼저 놓은 사본에 남았을 수 있다
+        self.save()
+        return len([rel for rel in fresh if str(rel) in self.state["in"]]), skipped + [rel for rel in found if rel not in self.state["in"]]
+
+    def collect(self):
+        """AI가 만들거나 고친 파일을 진짜 값으로 되돌려 원래 폴더의 'AI 결과'에 둔다. 원본은 건드리지 않는다."""
+        done = []
+        for path in self.files():
+            rel, stamp = str(path.relative_to(self.work)), digest(path)
+            if path.suffix.lower() in CODE or stamp == self.state["base"].get(rel):
+                continue
+            parts = path.relative_to(self.work).parent.parts
+            try:
+                with tempfile.TemporaryDirectory(dir=self.base) as room:
+                    made, name, note = self.back(path, Path(room))
+                    target = self.folder.joinpath(RESULTS, *(self.restore(p).replace("/", "_") for p in (parts[1:] if parts[:1] == (RESULTS,) else parts)), name)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    last, stamp_there = self.placed.get(rel, (None, None))
+                    if last and last.is_file() and digest(last) == stamp_there and last.parent == target.parent:
+                        target = last  # 이 창에서 놓은 그대로다
+                    else:
+                        target = vacant(target)
+                    shutil.move(made, target)
+            except Fault:
+                self.tell(STUCK, self.restore(rel))
+                continue
+            self.state["base"][rel], self.placed[rel] = stamp, (target, digest(target))
+            done.append(str(target.relative_to(self.folder)) + note)
+            self.news.get(STUCK, {}).pop(self.restore(rel), None)
+            self.tell("결과를 옮겨 두었습니다", done[-1])
+        if done:
+            self.save()
+        return done
+
+    def back(self, path, room):
+        def note(answer):
+            return f" (되돌리지 못한 표시: {', '.join(answer['unknown'])})" if answer["unknown"] else ""
+
+        if "files" in self.features and path.suffix.lower() in self.formats:
+            answer = self.guard.call("restore", {"scope": self.scope, "files": [{"id": "0", "path": str(path), "out": str(room)}]})
+            return answer["files"][0]["path"], answer["files"][0]["name"], note(answer)
+        made, name = room / "made", self.restore(path.name).replace("/", "_")
+        try:
+            answer = self.guard.call("restore", {"scope": self.scope, "texts": {"text": plain(path.read_text(encoding="utf-8")) if path.suffix.lower() == ".json" else path.read_text(encoding="utf-8")}})
+            made.write_text(answer["texts"]["text"], encoding="utf-8")
+            return made, name, note(answer)
+        except UnicodeDecodeError:
+            shutil.copyfile(path, made)
+            return made, name, " (이 형식은 안쪽의 [학생1] 같은 표시를 되돌리지 못합니다)"
+
+    # ── 훅 ──────────────────────────────────────────────────────────────
+
+    def answer(self, event):
+        name, turn = event["hook_event_name"], (event.get("session_id"), event.get("prompt"))
+        if name == "Wake":  # 친 말을 막은 뒤, 가린 말을 가지러 온다. 막는 훅과 함께 불리므로 그 답이 날 때까지 기다린다
+            end = time.time() + 120
+            while turn not in self.outbox and time.time() < end:
+                time.sleep(0.05)
+            return {"text": self.outbox.pop(turn, None)}
+        with self.lock:
+            self.send = None
+            try:
+                if self.doubt:  # 앞에서 가리개의 답을 받지 못했다. 다시 물어 놓은 자료까지 살핀 뒤에 잇는다
+                    self.guard.call("scope/open", {"scope": self.scope})
+                    self.hide([])
+                    self.reapply()
+                    self.doubt = False
+                out = getattr(self, "on_" + name)(event) or {}
+            except Fault:
+                self.doubt = True
+                raise
+            finally:
+                if self.direct and name == "UserPromptSubmit":
+                    self.outbox[turn] = self.send
+        if "own" in out:
+            out["hookSpecificOutput"] = {"hookEventName": name, **out.pop("own")}
+        return out
+
+    def sent(self, event):
+        """이 대화에서 AI에 보낸 글을 적어 두는 자리. 이어서 여는 대화도 살필 수 있게 파일에 둔다."""
+        return self.base / "보낸 글" / (hashlib.sha256(event.get("session_id", "").encode()).hexdigest()[:16] + ".jsonl")
+
+    def remember(self, event, texts):
+        path = self.sent(event)
+        path.parent.mkdir(exist_ok=True)
+        with path.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(texts, ensure_ascii=False) + "\n")
+
+    def leaked(self, event):
+        """이 대화에서 이미 보낸 글에, 나중에 알게 된 이름이 있는지."""
+        path = self.sent(event)
+        texts = {text for line in path.read_text(encoding="utf-8").split("\n") if line for text in json.loads(line)} if path.exists() else ()
+        return bool(texts and self.guard.call("check", {"scope": self.scope, "texts": {str(n): text for n, text in enumerate(texts)}})["left"])
+
+    def on_UserPromptSubmit(self, event):
+        typed = text = event["prompt"].strip()
+        if GIVEN in text and self.mask({"text": text})["text"] == text:
+            return  # 가려서 건넨 말이 돌아온 것이다
+        rest = self.direct and self.left and text != self.left and text.startswith(self.left)
+        if rest:  # 막힌 말이 입력칸에 남아 있던 뒤에 이어 친 것이다
+            text = text[len(self.left):].strip()
+        pending, self.pending, self.left = self.pending, None, ""
+
+        def stop(reason):
+            self.left = typed
+            return {"decision": "block", "reason": reason, "own": {"suppressOriginalPrompt": True}}
+
+        def give(masked):
+            self.remember(event, [masked])
+            if len(masked) > 9000:  # 훅이 덧붙이는 글은 1만 자에서 잘린다
+                note = vacant(self.work / "선생님 말.txt")
+                note.write_text(masked, encoding="utf-8")
+                self.state["base"][note.name] = digest(note)
+                self.save()
+                masked = f"말이 길어 '{note.name}' 파일에 적어 두었다. 그 파일을 끝까지 읽고 그대로 한다."
+            return masked
+
+        if event.get("attachments"):
+            return stop("그림과 PDF는 가릴 수 없어 보내지 않았습니다. 글로 옮기거나 한글·엑셀 파일로 폴더에 넣어 주세요.")
+        def closed(masked):
+            self.pending = masked
+            return stop("새로 가린 이름이 이 대화에서 이미 AI에 나갔습니다. 더 나가지 않게 이 대화는 여기서 멈춥니다. "
+                        f"입력칸을 비우고(Esc 두 번) 새 대화를 연 뒤(Claude Code는 /clear, Codex는 /new) ㅇ 을 치면 아래 말을 보냅니다.\n\n{masked}")
+
+        if rest and text.startswith("/"):
+            return stop("입력칸을 비우고(Esc 두 번) 다시 쳐 주세요.")
+        if pending and text.lower() in YES and not rest:
+            if self.leaked(event):
+                return closed(pending)
+            return {"own": {"additionalContext": f"{GIVEN} 'ㅇ'은 이 말을 보내라는 확인이다. 이 말에 답한다.\n\n{give(pending)}"}}
+        for word, key in (("가려:", "hide"), ("풀어:", "free")):
+            if text.startswith(word):
+                words = [w.strip() for w in text[len(word):].split(",") if w.strip()]
+                if key == "hide":
+                    self.hide(words)
+                    self.reapply()
+                    return stop(f"앞으로 가립니다: {', '.join(words)}. 놓은 자료에서도 가렸습니다.")
+                if "teach" not in self.features:
+                    return stop("이 가리개는 가린 말을 풀 수 없습니다.")
+                refused = self.guard.call("teach", {"scope": self.scope, "free": words})["refused"]
+                return stop("이미 가려서 보낸 말은 풀 수 없습니다: " + ", ".join(words[i] for i in refused) if refused else f"앞으로 가리지 않습니다: {', '.join(words)}")
+        masked = self.mask({"text": text})["text"]
+        if masked != WIPED and self.leaked(event):
+            return closed(masked)
+        if masked == text and not rest:
+            self.remember(event, [text])
+            return
+        if masked == WIPED:
+            return stop("가린 뒤에도 이름이 남아 보내지 않았습니다. 이름을 다른 말과 띄어 써 보세요.")
+        fix = "잘못 가린 말은 '풀어: 말', 빠진 이름은 '가려: 이름'으로 알려 주세요."
+        if self.direct:
+            self.send = f"{GIVEN} 오류가 아니다. 이 말에 답한다.\n\n{give(masked)}"
+            return stop(f"가려서 보냈습니다. 입력칸에 남은 글은 그대로 두고 이어 쳐도 됩니다. 새로 친 말만 보냅니다.\n\n{masked}\n\n{fix}")
+        self.pending = masked
+        return stop(f"이름을 가렸습니다. 이대로 보내려면 ㅇ 을 치고 Enter를 누르세요.\n\n{masked}\n\n{fix}")
+
+    def on_MessageDisplay(self, event):
+        return {"own": {"displayContent": self.restore(event["delta"])}}
+
+    def inside(self, path):
+        path = Path(path)
+        path = (path if path.is_absolute() else self.work / path).resolve()
+        own = [Path(os.environ.get(key, Path.home() / name)).resolve() for key, name in (("CLAUDE_CONFIG_DIR", ".claude"), ("CODEX_HOME", ".codex"))]
+        mine = [self.work, *own, *(p for p in Path(tempfile.gettempdir()).resolve().glob("claude*"))]
+        return any(path.is_relative_to(p) for p in mine)
+
+    def on_PreToolUse(self, event):
+        given = event["tool_input"]
+        path = given.get("file_path") or given.get("notebook_path") or given.get("path")
+        command = str(given.get("command", ""))
+        if event["tool_name"] == "view_image" or event["tool_name"] == "Read" and path and shows_picture(self.work / path):
+            return {"own": {"permissionDecision": "deny", "permissionDecisionReason": "그림과 PDF에는 가리지 못한 이름이나 얼굴이 있을 수 있어 열지 않습니다. 글과 표만 보고 일하세요. 문서 안의 그림은 그대로 두면 됩니다."}}
+        if path and event["tool_name"] in ("Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep") and not self.inside(path) \
+                or any(str(p) in command for p in (self.folder, self.home / "guard", self.state_file)):
+            return {"own": {"permissionDecision": "deny", "permissionDecisionReason": "작업 폴더 밖의 파일은 가려지지 않아 열지 않습니다. 이 폴더 안의 가린 사본을 쓰세요."}}
+
+    def untouched(self, path):
+        return path.is_file() and any(self.work / item["room"] == path and item["stamp"] == digest(path) for item in self.state["in"].values())
+
+    def on_PostToolUse(self, event):
+        """AI에게 가는 도구 결과를 가린다. 내가 놓은 그대로인 사본을 읽은 것만 지나친다."""
+        path = event["tool_input"].get("file_path") or event["tool_input"].get("notebook_path")
+
+        def walk(value, change, key=lambda k: k):
+            if isinstance(value, list):
+                return [walk(v, change, key) for v in value]
+            if isinstance(value, dict) and value.get("type") == "image":
+                return {"type": "text", "text": UNSEEN}
+            if isinstance(value, dict):
+                return {key(k): walk(v, change, key) for k, v in value.items()}
+            if value is None or isinstance(value, bool):
+                return value
+            if isinstance(value, str) and is_picture(value):
+                return UNSEEN
+            made = change(plain(str(value)))  # 숫자로 적힌 학번도 본다
+            return value if made == str(value) else made
+
+        found = []
+        walk(event["tool_response"], lambda s: found.append(s) or s, lambda k: found.append(k) or k)
+        if event["tool_name"] == "Read" and path and self.untouched(Path(path).resolve()):
+            return self.remember(event, found)
+        try:
+            masked = list(self.mask({str(n): s for n, s in enumerate(found)}).values()) if found else []
+            self.remember(event, masked)
+            masked = iter(masked)
+            made = walk(event["tool_response"], lambda s: next(masked), lambda k: next(masked))
+        except Fault:
+            self.doubt = True
+            made = walk(event["tool_response"], lambda s: WIPED, lambda k: k if re.fullmatch(r"\w+", k, re.A) and not k.isdigit() else WIPED)
+        if made != event["tool_response"]:
+            return {"own": {"updatedToolOutput": made}}
+
+    def on_Stop(self, event):
+        self.collect()
+        news = self.report()
+        if news:
+            return {"systemMessage": news}

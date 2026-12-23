@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rpp-open"
+version = "0.1.0"
+description = "폴더의 학생 이름과 번호를 가린 채 Claude Code나 Codex를 여는 명령"
+readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "NOTICE.md", "rpp_open/names/LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+    "jsonschema>=4.18",
+    "lxml>=5",
+    "numpy>=2",
+    "onnxruntime>=1.27",
+    "openpyxl>=3.1.5",
+    "python-hwpx-automation==8.3.3",
+    "python-hwpx==7.4.0",
+    "python-pptx>=1.0.2",
+    "tokenizers>=0.22,<1",
+    "xlrd>=2.0.1,<3",
+]
+
+[project.scripts]
+rpp-open = "rpp_open:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["rpp_open"]

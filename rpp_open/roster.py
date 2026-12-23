@@ -1,0 +1,368 @@
+"""교사가 등록해 둔 학생 명단. 출석부, 명렬표, 직접 만든 엑셀처럼 이름 열이 있는 파일이면 읽는다.
+
+명단은 교사 PC에만 두고 AI가 보는 폴더에는 놓지 않는다. 보낼 때마다 글에 실제로 나온 이름과 학번만 그 일의 이름표에 더한다.
+가명은 일마다 매기고 되돌릴 때는 일의 이름표만 쓰므로, 명단을 바꾸거나 지워도 지난 일은 그대로 되돌아온다.
+"""
+from __future__ import annotations
+
+import io
+import json
+import re
+from bisect import bisect_left
+from copy import deepcopy
+from pathlib import Path
+
+import edit
+from edit import EditError
+from spots import own_text, paragraphs
+
+NAME = re.compile(r"(?:학생)?(?:성명|이름)|학생명")
+NUMBER = re.compile(r"학번|학생번호")
+ORDER = re.compile(r"번호|번|출석번호")
+PERSON = re.compile(r"[가-힣]{2,5}|[A-Za-z][A-Za-z .'-]{1,39}")
+LIKELY = 0.1  # 등록된 이름이라 그냥 글에서 이름을 찾을 때(privacy.SURE)보다 낮게 잡는다
+
+
+def _key(value) -> str:
+    return re.sub(r"\s", "", str(value if value is not None else ""))
+
+
+def _grids(path: Path) -> tuple[list[str], list[list[list]]]:
+    import privacy
+    data, ext = path.read_bytes(), path.suffix.lower()
+    if data[:2] == b"PK" and ext in (".xls", ".xlsx"):  # 이름만 xls인 xlsx도 있다
+        return privacy.extract(Path("명단.xlsx"), data)
+    if ext == ".xls":
+        import xlrd
+        try:
+            book = xlrd.open_workbook(file_contents=data)
+        except Exception as error:  # noqa: BLE001 - 암호가 걸렸거나 엑셀 파일이 아니다
+            raise EditError("엑셀 파일을 읽지 못했습니다. 엑셀에서 열어 xlsx로 저장해 넣어 주세요.") from error
+        return [sheet.name for sheet in book.sheets()], [[sheet.row_values(r) for r in range(sheet.nrows)] for sheet in book.sheets()]
+    if ext == ".hwp":
+        from hwpx import HwpxDocument
+        out = io.BytesIO()
+        HwpxDocument.open(io.BytesIO(data)).save(out)
+        return privacy.extract(Path("명단.hwpx"), out.getvalue())
+    if ext not in (".xlsx", ".csv", ".hwpx"):
+        raise EditError("엑셀(xlsx, xls, csv)이나 한글(hwpx, hwp)로 된 명단을 넣어 주세요.")
+    return privacy.extract(path, data)
+
+
+def read(path: str) -> dict:
+    """명단 파일에서 학생을 읽는다. 양식을 외우지 않고 '성명'이나 '이름' 머리글 아래를 읽는다. 다른 열은 버린다.
+    people은 {name, number(학번, 있을 때), no(번호, 있을 때)}, skipped는 이름 열에 있지만 이름으로 읽지 못한 칸이다."""
+    import privacy
+    lines, grids = _grids(Path(path))
+    people, skipped, seen = [], [], set()
+
+    def take(row, name, number, order):
+        text = str(row[name] if name < len(row) and row[name] is not None else "").strip()
+        joined = re.sub(r"\s", "", text) if re.fullmatch(r"[가-힣\s]+", text) else text
+        if not joined or NAME.fullmatch(joined) or re.fullmatch(r"[\d.\s]*|합계|총계|계|인원|재적|전출|전입|담임", joined):
+            return
+        if not PERSON.fullmatch(joined):
+            skipped.append(text[:30])
+            return
+        cell = lambda at: row[at] if at is not None and at < len(row) and row[at] not in (None, "") else None
+        whole = lambda v: str(int(v)) if isinstance(v, float) and v.is_integer() else str(v).strip()
+        person = {"name": joined}
+        if cell(number) is not None and re.fullmatch(r"[A-Za-z]?\d{4,12}", whole(cell(number))):
+            person["number"] = whole(cell(number))
+        if cell(order) is not None and re.fullmatch(r"\d{1,3}", whole(cell(order))):
+            person["no"] = int(whole(cell(order)))
+        if (key := (joined, person.get("number"), person.get("no"))) not in seen:  # 번호가 다른 같은 이름은 다른 학생이다
+            seen.add(key)
+            people.append(person)
+
+    for grid in grids:
+        columns = None
+        for row in grid:
+            keys = [_key(v) for v in row]
+            at = [n for n, k in enumerate(keys) if NAME.fullmatch(k)]
+            if at:  # 쪽마다 머리글이 다시 나오는 명단도, '번호 성명 번호 성명'처럼 옆으로 나란히 적은 명단도 있다
+                find = lambda rule, a, b: next((n for n in range(a, b) if rule.fullmatch(keys[n])), None)
+                edges = [0, *(n + 1 for n in at[:-1]), len(keys)]
+                columns = [(name, find(NUMBER, edges[i], edges[i + 1]), find(ORDER, edges[i], edges[i + 1])) for i, name in enumerate(at)]
+            for one in columns if columns and not at else ():
+                take(row, *one)
+        if columns is None:  # 머리글이 없으면 절반 넘게 이름으로 보이는 열을 읽는다
+            for c in range(max(map(len, grid), default=0)):
+                cells = [_key(row[c]) for row in grid if c < len(row) and _key(row[c])]
+                if len(cells) >= 3 and sum(privacy._looks_name(v) for v in cells) * 2 > len(cells):
+                    for row in grid:
+                        take(row, c, None, None)
+                    break
+    if not people:
+        raise EditError("이름을 찾지 못했습니다. '성명'이나 '이름' 머리글 아래에 학생 이름이 있는 파일을 넣어 주세요.")
+    group = re.search(r"\d\s?학년\s?\d{1,2}\s?반", "\n".join([*lines, *(str(v) for grid in grids for row in grid[:5] for v in row if isinstance(v, str))]))
+    return {"people": people, "skipped": list(dict.fromkeys(skipped))[:20], "group": re.sub(r"\s", "", group[0]).replace("학년", "학년 ") if group else ""}
+
+
+def load(path: str, list_id: str = "") -> tuple[list[dict], list[str]]:
+    """등록한 학생과 교사가 직접 넣은 말."""
+    if not path or not Path(path).exists():
+        return [], []
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return [p for one in data.get("lists", []) if not list_id or one.get("id") == list_id for p in one["people"]], data.get("words", [])
+
+
+_PLACE = re.compile(r"\[명단:(이름|성명|학번|번호)\]")
+_NO_PLACE = "문서에 [명단:이름], [명단:학번], [명단:번호] 같은 명단 자리가 없습니다."
+
+
+def _filled(text, person, order, *, excel=False):
+    number = person.get("no")
+    if number in (None, ""):
+        number = order
+    if excel and text == "[명단:번호]":
+        return number
+    values = {"이름": person["name"], "성명": person["name"], "학번": person.get("number") or "",
+              "번호": number}
+    return _PLACE.sub(lambda m: str(values[m[1]]), text)
+
+
+def _sheet_rows(root, sheet, places, people, parts, workbook):
+    """명단 자리가 있는 줄을 서식째 복제하고 뒤따르는 줄과 합친 칸의 주소를 옮긴다."""
+    import cells
+    import sheets
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.cell_range import CellRange
+    rows, extra = sorted(places), len(people) - 1
+
+    def moved(r):
+        return r + extra * bisect_left(rows, r)
+
+    if moved(sheet.max_row + 1) - 1 > 1048576:
+        raise EditError("명단을 채우면 엑셀의 최대 줄 수를 넘습니다.")
+    if extra:
+        sheets.check_row_shift_safe(sheet, root, parts, workbook, rows)
+    merged = root.find(cells.MAIN + "mergeCells")
+    if merged is not None and extra:
+        for node in list(merged):
+            area = CellRange(node.get("ref"))
+            top, bottom = area.min_row, area.max_row
+            area.max_row = moved(bottom)
+            area.min_row = moved(top)
+            node.set("ref", area.coord)
+            if top == bottom and top in places:
+                for _ in range(extra):
+                    area.shift(row_shift=1)
+                    clone = deepcopy(node)
+                    clone.set("ref", area.coord)
+                    merged.append(clone)
+        merged.set("count", str(len(merged)))
+    cells._number_rows(root)
+    changes = {}
+    for row in list(root.find(cells.MAIN + "sheetData")):
+        old = int(row.get("r"))
+        if old < rows[0]:
+            continue
+        template = places.get(old, {})
+        for i in range(len(people) if template else 1):
+            new = moved(old) + i
+            made = row
+            if template and i < extra:
+                made = deepcopy(row)
+                row.addprevious(made)
+            sheets._move_row(made, new)
+            for column, text in template.items():
+                ref = get_column_letter(column) + str(new)
+                changes[ref] = cells.Constant(_filled(text, people[i], i + 1, excel=True), "s")
+    return changes
+
+
+def _fill_xlsx(data, people):
+    import cells
+    import sheets
+    from openpyxl import load_workbook
+    # openpyxl로 다시 저장하면 도형과 단추가 빠질 수 있어 기존 엑셀 편집과 같이 시트의 줄만 바꾼다.
+    parts, edits = cells._parts(data), {}
+    workbook, paths = cells._book(parts)
+    for sheet in load_workbook(io.BytesIO(data)).worksheets:
+        places = {}
+        ranges = sheets.array_ranges(sheet)
+        for cell in sheet._cells.values():
+            if isinstance(cell.value, str) and _PLACE.search(cell.value) and not sheets._formula(cell, ranges):
+                places.setdefault(cell.row, {})[cell.column] = cell.value
+        if places:
+            path = paths[sheet.title]
+            root = cells._xml(parts[path])
+            edits[sheet.title] = _sheet_rows(root, sheet, places, people, parts, workbook)
+            parts[path] = cells._bytes(root)
+    if not edits:
+        raise EditError(_NO_PLACE)
+    result = cells.patch(cells._pack(parts), edits)
+    saved = load_workbook(io.BytesIO(result))
+    for title, changes in edits.items():
+        for ref, wanted in changes.items():
+            cell = saved[title][ref]
+            if cell.data_type == "f" or cell.value != (None if wanted.value == "" else wanted.value):
+                raise EditError("명단이 요청과 다르게 채워져 저장하지 않았습니다.")
+    return result
+
+
+def _copy_block(block):
+    made = deepcopy(block)
+    if edit._local(made) == "p":
+        # 첫 문단의 구역 설정이나 문단에 딸린 표까지 여러 번 넣지 않는다.
+        for run in edit._children(made, "run"):
+            for child in list(run):
+                if edit._local(child) in ("secPr", "tbl") or child.find(".//{*}colPr") is not None:
+                    run.remove(child)
+    block.addnext(made)
+    return made
+
+
+def _fill_hwpx(data, people):
+    from hwpx import HwpxDocument
+    document = HwpxDocument.open(io.BytesIO(data))
+    found = False
+    for section in document.sections:
+        blocks, tables = {}, set()
+        for node in paragraphs(section.element):
+            if not _PLACE.search(own_text(node)):
+                continue
+            row = next((up for up in node.iterancestors() if edit._local(up) == "tr"), None)
+            if row is None:
+                blocks[node] = None
+            elif row not in blocks:
+                if len(people) > 1:
+                    table, row = edit.table_row(node)
+                    tables.add(table)
+                blocks[row] = None
+        if not blocks:
+            continue
+        found = True
+        for block in reversed(blocks):
+            # 원래 줄은 첫 학생에게 남기고, 뒤에서부터 사본을 바로 아래에 끼운다.
+            for i in range(len(people), 0, -1):
+                made = _copy_block(block) if i > 1 else block
+                for node in paragraphs(made):
+                    for lines in edit._children(node, "linesegarray"):
+                        node.remove(lines)
+                    before = own_text(node)
+                    if _PLACE.search(before) and not edit._inline(node, before, _filled(before, people[i - 1], i)):
+                        raise EditError(edit.MIXED)
+        for table in tables:
+            edit.renumber_rows(table)
+        section.mark_dirty()
+    if not found:
+        raise EditError(_NO_PLACE)
+    return document
+
+
+def fill(source_path: str, target_path: str, roster_path: str, list_id: str = "") -> dict:
+    """PC 안에서 명단 자리를 학생별로 채워 새 파일에 저장한다. 호출자에게는 인원만 돌려준다."""
+    source, target = Path(source_path), Path(target_path)
+    ext = source.suffix.lower()
+    if ext not in (".hwpx", ".xlsx"):
+        raise EditError("한글(.hwpx)과 엑셀(.xlsx) 문서에서만 명단을 채울 수 있습니다.")
+    people, _ = load(roster_path, list_id)
+    if not people:
+        raise EditError("등록된 학생 명단이 없습니다. 목록의 학생 명단에서 먼저 넣어 주세요.")
+    edit._new_target(source, target)
+    data = source.read_bytes()
+    made = _fill_hwpx(data, people) if ext == ".hwpx" else _fill_xlsx(data, people)
+    edit.save_copy(source, target, data, made)
+    return {"filled": len(people)}
+
+
+def _parts(people: list[dict]) -> tuple[set[str], dict[str, str | None]]:
+    """어디에 있든 가릴 온전한 이름과, 문맥을 보고 가릴 짧은 말. 짧은 말은 성을 뗀 이름이다.
+    짧은 말의 값은 그 이름의 주인이 한 명일 때 온전한 이름이다. '하늘', '한결'처럼 보통 낱말일 수 있어 따로 본다.
+    '김솔' 같은 두 글자 이름은 온전한 이름이라 늘 가린다. 이름표가 앞뒤 글자를 보고 다른 낱말 속의 것은 건드리지 않는다."""
+    import privacy
+    full, owners = set(), {}
+    for name in {p["name"] for p in people}:
+        n = privacy._surname(name)
+        full.add(name)
+        if re.fullmatch(r"[가-힣]{3,4}", name) and n and len(name) - n >= 2:
+            owners.setdefault(name[n:], set()).add(name)
+    return full, {word: next(iter(names)) if len(names) == 1 else None for word, names in owners.items() if word not in full}
+
+
+def _matches(word, text, starts, tail=""):
+    if starts is not None and len(word) >= 2 and word[:2] not in starts:
+        return
+    rule = re.compile(r"(?<![가-힣])" + re.escape(word) + tail)
+    if starts is None or len(word) < 2:
+        yield from rule.finditer(text)
+        return
+    end = 0
+    for at in starts[word[:2]]:
+        if at >= end and (m := rule.match(text, at)):
+            yield m
+            end = m.end()  # finditer처럼 일치한 범위 안에서 다시 시작하지 않는다.
+
+
+def _called(word: str, text: str, starts=None) -> bool:
+    """'가을이가', '하늘아', '보람 학생'처럼 사람을 부르는 꼴."""
+    closed = (ord(word[-1]) - 0xAC00) % 28
+    # 이름표가 짧은 이름을 바꿀 때 보는 뒷말(privacy.AFTER)에 드는 꼴만 쓴다. 여기서 이름이라 하고 바꾸지 못하면 실명이 남는다.
+    tail = (r"이(?:가|는|를|랑|도|와|한테|에게|의|네|만|야)|아(?![가-힣])" if closed else r"야(?![가-힣])|(?:한테|에게|네)(?![가-힣])") + r"| ?(?:학생|어머니|아버지)| (?:엄마|아빠|보호자|학부모)"
+    return any(_matches(word, text, starts, "(?:" + tail + ")"))
+
+
+def _likely(names, word: str) -> float:
+    """낱말로 따로 선 자리 가운데 이름 찾기 모델이 가장 이름 같다고 본 곳의 확률."""
+    matches = _matches(word, names.text, getattr(names, "word_starts", None))
+    return max((float(names.chances[m.start():m.end()].max()) for m in matches), default=0.0)
+
+
+def apply(book, names, path: str, text: str, grids: list[list[list]] = (), old: str = ""):
+    """글에 나온 등록된 이름과 학번을 이 일의 이름표에 더한다. find 다음에 불러, 자동으로 찾은 것은 그 종류 그대로 둔다.
+    old는 명단을 등록하기 전에 이미 놓아 둔 자료의 글이다. 거기에만 있는 이름도 더해 그 사본을 마저 가리게 한다.
+    명단에 있는 온전한 이름과 학번을 모두 담은 이름표를 돌려준다."""
+    import privacy
+    people, words = load(path)
+    listed = privacy.Book()
+    if not people and not words:
+        return listed
+    whole, before = text + "\n" + old, len(book.pairs)
+    full, short = _parts(people)
+    for name in sorted(full):
+        listed.add(name, "이름")
+    for word in words:
+        listed.add(word, "이름")
+    for number in sorted({p["number"] for p in people if p.get("number")}):
+        listed.add(number, "학번")
+    book.learn(listed, whole, False)
+    numeric = {str(int(v)) for grid in grids for row in grid for v in row if isinstance(v, (int, float)) and not isinstance(v, bool) and float(v).is_integer()}
+    for pair in book.pairs[before:]:  # 엑셀의 숫자 칸에 있던 학번은 되돌릴 때 숫자로 넣는다
+        if pair["kind"] == "학번" and pair["real"] in numeric:
+            pair["number"] = True
+    # 이전 자료까지 합친 글에서의 포함 여부는 낱말 중간도 센다. 짧은 말은 모두 한글 두 글자 이상이다.
+    starts = {}
+    if short:
+        for m in re.finditer(r"(?=([가-힣]{2}))", whole):
+            starts.setdefault(m[1], []).append(m.start())
+    for word, owner in short.items():
+        # 온전한 이름이 함께 나왔으면 link_given이 같은 사람으로 잇는다. '한결이는'을 자동으로 '한결이'라는 이름으로 찾았으면 이미 가려진다.
+        if word in book._real or word in book.keep or owner in book._real or owner in book.keep or word + "이" in book._real:
+            continue
+        if not any(whole.startswith(word, at) for at in starts.get(word[:2], ())):
+            continue
+        if _called(word, whole, starts) or _likely(names, word) >= LIKELY:
+            book.add(owner or word, "이름")
+            book.link_given(names)
+            book.add(word, "이름")  # 이름이 겹치거나 흔한 말 명단에 있어 잇지 못한 말은 따로 가린다
+    book.link_given(names)
+    return listed
+
+
+def sweep(books: list[str], path: str) -> list[str]:
+    """명단을 새로 등록했다. 전에 '바꾸지 않기'로 풀어 둔 말이 등록된 이름이면 다시 가리게 한다. 등록된 말을 돌려준다."""
+    import privacy
+    people, words = load(path)
+    full, short = _parts(people)
+    listed = {*full, *short, *words, *(p["number"] for p in people if p.get("number"))}
+    for file in books:
+        try:
+            book = privacy.Book(file)
+        except (ValueError, KeyError, OSError):  # 읽지 못하는 이름표의 일은 보낼 때 멈춘다
+            continue
+        if any(w in listed for w in book.keep):
+            book.keep = [w for w in book.keep if w not in listed]
+            book.save()
+    return sorted(listed)
