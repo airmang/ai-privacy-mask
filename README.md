@@ -42,6 +42,12 @@ Codex로 열려면 `--app codex`를 붙입니다. 앱에 넘길 것은 `--` 뒤�
 
 플러그인이나 스킬이 아니라 여는 명령인 까닭이 있습니다. Claude Code에서 훅만 쓰면 파일 고치기가 실패하고, 실패한 명령의 출력에 있는 이름은 가릴 수 없었습니다. 그래서 처음부터 가린 사본을 줍니다.
 
+## 확인한 것
+
+2026년 12월 24일, 이 묶음을 깔아 윈도의 실제 Claude Code에서 `example`의 자료로 한 번 돌렸습니다. AI로 나간 요청 4개에 이름, 학번, 전화번호가 없었고 결과 파일에는 진짜 이름이 돌아왔습니다. 창 없이 한 번 묻는 방식(`-p`)이었습니다.
+
+**이 묶음으로 Codex를 여는 것은 아직 확인하지 않았습니다.** 묶기 전의 같은 연결 코드로는 맥의 실제 Codex에서 되었습니다.
+
 ## 두 앱의 차이
 
 | | Claude Code | Codex |
@@ -86,4 +92,4 @@ Codex로 열려면 `--app codex`를 붙입니다. 앱에 넘길 것은 `--` 뒤�
 
 `rpp-open` opens Claude Code or Codex on a masked copy of a folder. Korean student names, student numbers and phone numbers become placeholders such as `[학생1]` before anything is sent, and result files get the real values back. Detection runs locally and is built for Korean school documents only.
 
-It misses names: 7.5% of 2,017 names in 369 synthetic documents without a roster, 2.2% with a full one. Real documents may differ. The table that links names to placeholders is stored unencrypted in `~/.aegis`. Any guard that speaks RPP 0.3 can be plugged in with `--guard`. Licensed under AGPL-3.0; the name model is Apache-2.0.
+It misses names: 7.5% of 2,017 names in 369 synthetic documents without a roster, 2.2% with a full one. Real documents may differ. The table that links names to placeholders is stored unencrypted in `~/.aegis`. Any guard that speaks RPP 0.3 can be plugged in with `--guard`. This package has been run end to end with Claude Code on Windows; opening Codex with it has not been tested yet. Licensed under AGPL-3.0; the name model is Apache-2.0.
