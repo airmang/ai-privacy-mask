@@ -1,4 +1,4 @@
-"""깔린 rpp-open 명령을 가짜 claude와 함께 끝까지 돌린다. 이름과 번호는 모두 지어낸 것이다."""
+"""깔린 ai-privacy-mask 명령을 가짜 claude와 함께 끝까지 돌린다. 이름과 번호는 모두 지어낸 것이다."""
 import json
 import os
 from pathlib import Path
@@ -53,8 +53,8 @@ process.exit(spawnSync({json.dumps(sys.executable)}, [{json.dumps(str(tools / "a
         (tools / "claude").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{tools / "app.py"}" "$@"\n')
         (tools / "claude").chmod(0o755)
 
-    command = shutil.which("rpp-open")
-    assert command, "rpp-open이 깔려 있지 않습니다."
+    command = shutil.which("ai-privacy-mask")
+    assert command, "ai-privacy-mask가 깔려 있지 않습니다."
     env = {**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"], "SEEN": str(log), "PYTHONUTF8": "1"}
     done = subprocess.run([command, str(folder), "--home", str(tmp_path / "home"), "--", "-p", "이서연 학생 기록을 요약해 줘"],
                           env=env, capture_output=True, text=True, encoding="utf-8", timeout=300)

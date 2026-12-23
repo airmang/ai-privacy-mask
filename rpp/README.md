@@ -23,10 +23,10 @@ python examples/host.py
 
 AI 대신 받은 글을 그대로 돌려주는 함수를 붙인 예제입니다. AI가 받은 글과 사람이 보는 답을 나란히 보여 줍니다.
 
-Claude Code나 Codex에서 바로 써 보려면 이 저장소의 [rpp-open](../README.md)을 까세요. 이 규격을 따르는 한국 학교용 가리개와 두 앱에 붙이는 코드가 함께 들어 있습니다(AGPL-3.0). 이 묶음으로 Codex를 여는 것은 아직 확인하지 않았습니다.
+Claude Code나 Codex에서 바로 써 보려면 이 저장소의 [ai-privacy-mask](../README.md)를 까세요. 이 규격을 따르는 한국 학교용 가리개와 두 앱에 붙이는 코드가 함께 들어 있습니다(AGPL-3.0). 이 묶음으로 Codex를 여는 것은 아직 확인하지 않았습니다.
 
 ```
-uv tool install git+https://github.com/airmang/rpp-open
+uv tool install git+https://github.com/airmang/ai-privacy-mask
 ```
 
 | 폴더 | 내용 |
@@ -57,7 +57,7 @@ uv tool install git+https://github.com/airmang/rpp-open
 | Codex | 가린 작업 폴더와 훅 | 실제 앱과 실제 AI로 확인. 화면에는 표기가 보이고, 답이 끝나면 되돌린 답을 한 번 더 보입니다 |
 | Aider 0.86.1, opencode 1.0.100 | 소스를 고쳐서 | 앱에 가짜 AI 서버를 붙여 확인. 우리 코드를 보지 않은 AI 코딩 에이전트가 규격과 시험기만 받아 붙였습니다. 새 코드 246줄, 304줄. 설정만으로 붙지는 않습니다 |
 
-Claude Code와 Codex에 붙인 코드와 한국 학교용 가리개는 [rpp-open](../README.md)에 있습니다. 나머지 셋에 붙인 코드는 아직 공개하지 않았습니다. 바깥 개발자가 붙여 본 적도 아직 없습니다.
+Claude Code와 Codex에 붙인 코드와 한국 학교용 가리개는 [ai-privacy-mask](../README.md)에 있습니다. 나머지 셋에 붙인 코드는 아직 공개하지 않았습니다. 바깥 개발자가 붙여 본 적도 아직 없습니다.
 
 ## 막지 못하는 것
 

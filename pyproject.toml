@@ -3,12 +3,12 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "rpp-open"
+name = "ai-privacy-mask"
 version = "0.1.1"
-description = "폴더의 학생 이름과 번호를 가린 채 Claude Code나 Codex를 여는 명령"
+description = "폴더의 개인정보를 가린 채 Claude Code나 Codex를 여는 명령"
 readme = "README.md"
 license = "AGPL-3.0-only"
-license-files = ["LICENSE", "NOTICE.md", "rpp/LICENSE", "rpp_open/names/LICENSE"]
+license-files = ["LICENSE", "NOTICE.md", "rpp/LICENSE", "ai_privacy_mask/names/LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "jsonschema>=4.18",
@@ -24,10 +24,10 @@ dependencies = [
 ]
 
 [project.scripts]
-rpp-open = "rpp_open:main"
+ai-privacy-mask = "ai_privacy_mask:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["rpp_open"]
+packages = ["ai_privacy_mask"]

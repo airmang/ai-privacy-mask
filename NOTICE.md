@@ -1,10 +1,10 @@
 # 담은 것의 출처
 
-`rpp_open/protocol.json`은 RPP 공개 초안 0.3의 메시지 정의이고 Apache-2.0입니다.
+`ai_privacy_mask/protocol.json`은 RPP 공개 초안 0.3의 메시지 정의이고 Apache-2.0입니다.
 
-## 이름 찾기 모델 (`rpp_open/names`)
+## 이름 찾기 모델 (`ai_privacy_mask/names`)
 
-Apache-2.0([LICENSE](rpp_open/names/LICENSE)). [Timu-code/hahoe-ko-pii-ner](https://huggingface.co/Timu-code/hahoe-ko-pii-ner)의 가중치를 학교 글로 추가 학습하고 onnx INT8로 바꾼 것입니다. `tokenizer.json`은 바꾸지 않았습니다. 바탕 모델은 [atonlee/koelectra-ko-pii-ner](https://huggingface.co/atonlee/koelectra-ko-pii-ner)와 [monologg/koelectra-small-v3-discriminator](https://huggingface.co/monologg/koelectra-small-v3-discriminator)입니다.
+Apache-2.0([LICENSE](ai_privacy_mask/names/LICENSE)). [Timu-code/hahoe-ko-pii-ner](https://huggingface.co/Timu-code/hahoe-ko-pii-ner)의 가중치를 학교 글로 추가 학습하고 onnx INT8로 바꾼 것입니다. `tokenizer.json`은 바꾸지 않았습니다. 바탕 모델은 [atonlee/koelectra-ko-pii-ner](https://huggingface.co/atonlee/koelectra-ko-pii-ner)와 [monologg/koelectra-small-v3-discriminator](https://huggingface.co/monologg/koelectra-small-v3-discriminator)입니다.
 
 | 학습에 쓴 자료 | 만든 곳 | 라이선스 |
 |---|---|---|

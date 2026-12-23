@@ -18,7 +18,7 @@ jobs:
           python-version: "3.12"
       - run: pip install . pytest
       - run: python -m pytest -q tests
-      - run: python rpp/conformance/run.py -- python rpp_open/guard.py --home ./pairs-school
+      - run: python rpp/conformance/run.py -- python ai_privacy_mask/guard.py --home ./pairs-school
       - run: python spec/0.3/validate.py
         working-directory: rpp
       - run: python examples/host.py

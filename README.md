@@ -1,8 +1,10 @@
-# rpp-open
+# ai-privacy-mask
 
 > 시험판 0.1입니다. 의견을 구합니다. ([English summary](#english-summary))
 
-폴더에 있는 학생 이름, 학번, 전화번호를 가린 채 Claude Code나 Codex를 여는 명령입니다. AI는 `[학생1]` 같은 표기만 받고, 결과 파일에는 진짜 이름이 되돌아옵니다. 이름을 찾고 바꾸는 일은 모두 PC 안에서 합니다.
+폴더에 있는 개인정보를 가린 채 Claude Code나 Codex를 여는 명령입니다. 이름, 전화번호, 전자우편, 주소, 생년월일, 학번 등을 찾아 `[이름1]`, `[전화1]` 같은 표기로 바꿔 보내고, 결과 파일에는 진짜 값을 되돌립니다. 찾고 바꾸는 일은 모두 PC 안에서 합니다.
+
+지금 들어 있는 가리개는 한국어 학교 문서에 맞춰 만들었습니다. 다른 분야의 글에서 얼마나 찾는지는 재 보지 않았습니다. 다른 분야의 가리개를 [바꿔 끼울](#다른-가리개-끼우기) 수 있습니다.
 
 ```
 내가 친 말        김하늘 학생 어머니께 보낼 안내문을 써 줘.
@@ -17,20 +19,20 @@ AI가 받은 말      [학생1] 학생 어머니께 보낼 안내문을 써 줘.
 [uv](https://docs.astral.sh/uv/getting-started/installation/)와, 로그인해 둔 Claude Code나 Codex가 있어야 합니다. 260MB쯤 차지합니다.
 
 ```
-uv tool install git+https://github.com/airmang/rpp-open
+uv tool install git+https://github.com/airmang/ai-privacy-mask
 ```
 
-새 판으로 올릴 때는 `uv tool upgrade rpp-open`, 지울 때는 `uv tool uninstall rpp-open`입니다.
+새 판으로 올릴 때는 `uv tool upgrade ai-privacy-mask`, 지울 때는 `uv tool uninstall ai-privacy-mask`입니다.
 
 ## 써 보기
 
 이 저장소를 내려받으면 [example](example)에 지어낸 자료가 있습니다. 그 폴더에서 이렇게 엽니다.
 
 ```
-rpp-open 자료 --roster 명단.csv
+ai-privacy-mask 자료 --roster 명단.csv
 ```
 
-Codex로 열려면 `--app codex`를 붙입니다. 앱에 넘길 것은 `--` 뒤에 적습니다. 예: `rpp-open 자료 -- --model opus`
+Codex로 열려면 `--app codex`를 붙입니다. 앱에 넘길 것은 `--` 뒤에 적습니다. 예: `ai-privacy-mask 자료 -- --model opus`
 
 1. 폴더의 hwpx, xlsx, pptx, txt, md, csv, json 파일을 가린 사본으로 만들고, 그 사본이 있는 자리에서 앱을 엽니다. 그림과 PDF 등은 넣지 않고 알립니다.
 2. 이름이 든 말을 치면 가린 글을 보여 줍니다. Claude Code는 그 글을 바로 보내고, Codex는 `ㅇ`을 치면 보냅니다.
@@ -78,7 +80,7 @@ Codex로 열려면 `--app codex`를 붙입니다. 앱에 넘길 것은 `--` 뒤�
 
 ## 다른 가리개 끼우기
 
-가리개와는 RPP(Reversible Pseudonymization Protocol) 0.3으로 말합니다. 규격, 시험기, 예제는 [rpp](rpp) 폴더에 있습니다. 같은 규격을 따르는 가리개라면 `--guard "<명령>"`으로 바꿔 끼울 수 있습니다. 거꾸로 여기 든 가리개만 다른 에이전트에 붙일 때는 `rpp_open/guard.py --home <폴더>`를 자식 프로세스로 띄웁니다.
+가리개와는 RPP(Reversible Pseudonymization Protocol) 0.3으로 말합니다. 규격, 시험기, 예제는 [rpp](rpp) 폴더에 있습니다. 같은 규격을 따르는 가리개라면 `--guard "<명령>"`으로 바꿔 끼울 수 있습니다. 거꾸로 여기 든 가리개만 다른 에이전트에 붙일 때는 `ai_privacy_mask/guard.py --home <폴더>`를 자식 프로세스로 띄웁니다.
 
 ## 의견을 구합니다
 
@@ -88,14 +90,14 @@ Codex로 열려면 `--app codex`를 붙입니다. 앱에 넘길 것은 `--` 뒤�
 
 | 자리 | 라이선스 |
 |---|---|
-| [rpp](rpp) 폴더(규격, 시험기, 예제)와 `rpp_open/protocol.json` | [Apache-2.0](rpp/LICENSE) |
-| 이름 찾기 모델 `rpp_open/names` | Apache-2.0. 출처는 [NOTICE.md](NOTICE.md) |
+| [rpp](rpp) 폴더(규격, 시험기, 예제)와 `ai_privacy_mask/protocol.json` | [Apache-2.0](rpp/LICENSE) |
+| 이름 찾기 모델 `ai_privacy_mask/names` | Apache-2.0. 출처는 [NOTICE.md](NOTICE.md) |
 | 그 밖의 모두 | [AGPL-3.0](LICENSE) |
 
 규격만 가져다 자기 에이전트나 가리개를 만들 때는 AGPL이 걸리지 않습니다.
 
 ## English summary
 
-`rpp-open` opens Claude Code or Codex on a masked copy of a folder. Korean student names, student numbers and phone numbers become placeholders such as `[학생1]` before anything is sent, and result files get the real values back. Detection runs locally and is built for Korean school documents only.
+`ai-privacy-mask` opens Claude Code or Codex on a masked copy of a folder. Names, phone numbers, email and home addresses, birth dates and student numbers become placeholders such as `[학생1]` before anything is sent, and result files get the real values back. Detection runs locally. The guard that ships with it is built for Korean school documents; guards for other fields can be plugged in.
 
 It misses names: 7.5% of 2,017 names in 369 synthetic documents without a roster, 2.2% with a full one. Real documents may differ. The table that links names to placeholders is stored unencrypted in `~/.aegis`. Any guard that speaks RPP 0.3 can be plugged in with `--guard`. This package has been run end to end with Claude Code on Windows; opening Codex with it has not been tested yet. The specification, conformance tests and examples are in [rpp](rpp/README.en.md) under Apache-2.0, as is the name model. Everything else is AGPL-3.0.

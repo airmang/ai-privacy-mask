@@ -18,11 +18,11 @@ python conformance/watch.py --report out.txt -- <your guard command> # set this 
 
 Every guard implements six JSON-RPC 2.0 methods over stdio: `initialize`, `scope/open`, `scope/delete`, `mask`, `check` and `restore`. Files, rosters and human review are optional features the guard announces.
 
-To try it with Claude Code or Codex, install [rpp-open](../README.md), the package in the root of this repository (AGPL-3.0): `uv tool install git+https://github.com/airmang/rpp-open`. It contains a guard for Korean school documents and the code that attaches it to both apps. Opening Codex with this package has not been tested yet.
+To try it with Claude Code or Codex, install [ai-privacy-mask](../README.md), the package in the root of this repository (AGPL-3.0): `uv tool install git+https://github.com/airmang/ai-privacy-mask`. It contains a guard for Korean school documents and the code that attaches it to both apps. Opening Codex with this package has not been tested yet.
 
 **What it does not do**
 
-- Guards miss names. The Korean school guard we measured, which ships in [rpp-open](../README.md), missed 7.5% of 2,017 names with no student roster and 2.2% with a full roster, in 369 synthetic documents. Real documents may differ.
+- Guards miss names. The Korean school guard we measured, which ships in [ai-privacy-mask](../README.md), missed 7.5% of 2,017 names with no student roster and 2.2% with a full roster, in 369 synthetic documents. Real documents may differ.
 - People may still be identifiable from context, and text inside images is not masked.
 - Passing the tests says that the messages are right. It says nothing about detection quality or legal compliance.
 
