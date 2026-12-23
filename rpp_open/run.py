@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shlex
 import shutil
@@ -91,6 +92,17 @@ def serve(room, token, shape):
     return server
 
 
+def straight(program):
+    """npm이 윈도에 만든 .cmd를 거치면 줄이 바뀐 안내문 뒤가 모두 버려진다. 그 파일이 부르는 것을 바로 부른다."""
+    if Path(program).suffix.lower() not in (".cmd", ".bat"):
+        return [program]
+    found = re.search(r'"%(?:~dp0|dp0%)\\?([^"]+\.(exe|[cm]?js))"\s+%\*', Path(program).read_text(encoding="utf-8", errors="replace"), re.I)
+    if not found:
+        sys.exit(f"{program}을 바로 열 수 없습니다. 앱을 공식 설치 파일로 깔아 주세요.")
+    target = str(Path(program).parent / found[1].replace("\\", "/"))
+    return [target] if found[2].lower() == "exe" else [shutil.which("node") or "node", target]
+
+
 APPS = {"claude": (claude, lambda room, event, out: out), "codex": (codex, for_codex)}
 
 
@@ -110,6 +122,8 @@ def main():
     program = shutil.which(args.app)
     if not program:
         parser.error(f"{args.app}가 깔려 있지 않습니다.")
+
+    program = straight(program)
 
     open_with, shape = APPS[args.app]
     room, token = Room(args.folder, args.home, args.app, args.guard), secrets.token_urlsafe(24)
@@ -136,7 +150,7 @@ def main():
     # AI가 짠 코드가 한글과 엑셀 파일을 다룰 수 있게 가리개의 파이썬을 먼저 찾게 한다.
     env = {**os.environ, "AEGIS_TOKEN": token, "AEGIS_URL": url, "PATH": os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")]),
            "NO_PROXY": ",".join(filter(None, [os.environ.get("NO_PROXY"), "127.0.0.1"]))}
-    command = [program, *open_with(room, url, rest)]
+    command = [*program, *open_with(room, url, rest)]
     try:
         if args.app == "codex" and rest[:1] == ["exec"]:  # 창 없이 도는 답은 우리가 되돌려 보인다
             process = subprocess.Popen(command, cwd=room.work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, encoding="utf-8")

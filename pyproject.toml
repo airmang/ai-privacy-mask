@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rpp-open"
-version = "0.1.0"
+version = "0.1.1"
 description = "폴더의 학생 이름과 번호를 가린 채 Claude Code나 Codex를 여는 명령"
 readme = "README.md"
 license = "AGPL-3.0-only"

@@ -44,7 +44,11 @@ def test_nothing_real_goes_out_and_results_come_back(tmp_path):
     before = {p.name: p.read_bytes() for p in folder.iterdir()}
     (tools / "app.py").write_text(APP, encoding="utf-8")
     if os.name == "nt":
-        (tools / "claude.cmd").write_text(f'@"{sys.executable}" "{tools / "app.py"}" %*\n')
+        # npm이 만드는 것과 같은 꼴이다. cmd를 거치면 줄이 바뀐 안내문 뒤의 인자가 사라진다.
+        (tools / "claude.cmd").write_text('@ECHO off\n"node"  "%~dp0\\app.js" %*\n')
+        (tools / "app.js").write_text(f"""const {{ spawnSync }} = require("child_process");
+process.exit(spawnSync({json.dumps(sys.executable)}, [{json.dumps(str(tools / "app.py"))}, ...process.argv.slice(2)], {{ stdio: "inherit" }}).status);
+""", encoding="utf-8")
     else:
         (tools / "claude").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{tools / "app.py"}" "$@"\n')
         (tools / "claude").chmod(0o755)
@@ -57,6 +61,8 @@ def test_nothing_real_goes_out_and_results_come_back(tmp_path):
     assert done.returncode == 0, done.stderr
     args, seen, said = json.loads(log.read_text(encoding="utf-8"))
     sent = json.dumps([args[-1], seen, said], ensure_ascii=False)
+    assert args[-2] == "-p" and args[-1].endswith("학생 기록을 요약해 줘")
+    assert "python-pptx" in args[args.index("--append-system-prompt") + 1]  # 안내문의 마지막 줄
     assert len(seen) == 2 and said["decision"] == "block"
     assert not [word for word in ("김민준", "민준", "이서연", "서연", "30201", "30202", "1234-5678") if word in sent]
     assert (folder / "AI 결과/안내문.txt").read_text(encoding="utf-8") == "김민준 학생 안내문"
