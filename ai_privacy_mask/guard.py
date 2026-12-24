@@ -80,6 +80,7 @@ def pairs(book):
 
 
 def name_left(book, path):
+    path = Path(privacy.compose(path.name))
     return any(book.mask(text) != text for text in (path.name, path.stem.replace("_", " ")))
 
 
@@ -210,8 +211,10 @@ class Guard:
                 raise Fault(-32004)
             if not path.is_file():
                 raise Fault(-32009)
+        if "texts" in p:
+            p = {**p, "texts": {key: privacy.compose(text) for key, text in p["texts"].items()}}
         if method == "mask":
-            return self.mask(scope, p)
+            return self.mask(scope, {**p, **{key: [privacy.compose(word) for word in p[key]] for key in ("hide", "free") if key in p}})
         if method == "check":
             return self.check(scope, p)
         return self.restore(scope, p)
@@ -287,7 +290,7 @@ class Guard:
         return result
 
     def stage(self, file, n, room):
-        return {**file, "name": file.get("name", Path(file["path"]).name), "folder": str(room / str(n))}
+        return {**file, "name": privacy.compose(file.get("name", Path(file["path"]).name)), "folder": str(room / str(n))}
 
     def masked(self, scope, out):
         """호스트별 부가 정보가 있으면 따로 보관한다."""

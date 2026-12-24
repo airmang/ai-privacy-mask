@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+from unicodedata import normalize
 
 HERE = Path(__file__).resolve().parent
 BESIDE = HERE / "guard.py"  # 따로 까는 묶음(aegis/package)에서는 바로 옆에 있다
@@ -29,6 +30,7 @@ TEXT = {".txt", ".md", ".csv"}  # 파일을 못 다루는 가리개에도 글로
 STUCK = "진짜 이름으로 되돌리지 못해 옮기지 못했습니다"
 UNSEEN = "(그림은 가릴 수 없어 보여 주지 않습니다)"
 WIPED = "(가리지 못해 지운 내용)"
+FORMS = {"text", "create", "update", "content", "files_with_matches", "count"}  # 도구 결과의 꼴을 적는 말
 GIVEN = "선생님이 친 말에서 개인정보만 표시로 바꾼 것이다."
 GUIDE = """이 폴더의 자료는 개인정보를 가린 사본이다. {marks} 같은 대괄호 표시는 실제 이름과 번호를 대신한다.
 표시는 글자 그대로 쓴다. 풀어 쓰거나, 번호를 바꾸거나, 표시와 조사 사이에 다른 글자를 넣지 않는다.
@@ -112,6 +114,16 @@ def vacant(path):
     return target
 
 
+def flat(text):
+    return re.sub(r"[\\/]+", "/", normalize("NFC", text)).lower()
+
+
+def spellings(path):
+    """명령에 적힐 수 있는 꼴들. C:/a, /c/a(윈도의 Git Bash), ~/a"""
+    whole, home = flat(str(path)), flat(str(Path.home()))
+    return [whole, *(["/" + whole[0] + whole[2:]] if whole[1:2] == ":" else []), *(sign + whole[len(home):] for sign in ("~", "$home", "${home}") if whole.startswith(home + "/"))]
+
+
 class Room:
     def __init__(self, folder, home, app, guard=GUARD):
         self.folder, home = Path(folder).resolve(), Path(home).resolve()
@@ -127,6 +139,8 @@ class Room:
         self.placed = {}  # 이 창에서 놓은 결과. 이것만 새 판으로 바꾸고, 다른 파일은 덮지 않는다
         self.lock = threading.RLock()  # 훅은 한꺼번에 여럿 온다. 이름표는 한 번에 하나만 고친다
         self.pending, self.doubt, self.wanted = None, False, []
+        self.quiet = False  # 창이 없어 앱이 훅의 알림을 보이지 않는다. 알릴 것은 끝날 때 한꺼번에 적는다
+        self.seen, self.grown = {}, False  # 문 앞에서 이미 살핀 글과 가린 글. grown: 그 뒤로 아는 이름이 늘었다
         self.direct, self.left, self.outbox = False, "", {}  # direct: 가린 말을 묻지 않고 앱에 따로 건넬 수 있는 창
         self.guard = Guard([*guard, "--home", str(home / ("guard" + other))])
         about = self.guard.call("initialize", {"protocol": "0.3", "host": {"name": app, "version": "0.1"}})
@@ -149,6 +163,7 @@ class Room:
     def look(self, texts, marked=True, hide=()):
         """marked는 이미 준 표시가 섞여 있을 수 있는 글인지. 도구의 출력과 선생님이 화면을 보고 친 말이 그렇다."""
         out = self.guard.call("mask", {"scope": self.scope, "marked": marked, "texts": texts, "hide": list(hide)})
+        self.grown |= bool(out["added"] or hide)
         for key in self.guard.call("check", {"scope": self.scope, "texts": out["texts"]})["left"]:
             out["texts"][key] = WIPED
         return out
@@ -377,8 +392,12 @@ class Room:
                         target = last  # 이 창에서 놓은 그대로다
                     else:
                         target = vacant(target)
-                    shutil.move(made, target)
-            except Fault:
+                    try:
+                        shutil.move(made, target)
+                    except PermissionError:  # 윈도에서 엑셀이나 한글로 열어 둔 파일은 바꿀 수 없다
+                        target = vacant(target)
+                        shutil.move(made, target)
+            except (Fault, OSError):
                 self.tell(STUCK, self.restore(rel))
                 continue
             self.state["base"][rel], self.placed[rel] = stamp, (target, digest(target))
@@ -405,6 +424,43 @@ class Room:
             shutil.copyfile(path, made)
             return made, name, " (이 형식은 안쪽의 [학생1] 같은 표시를 되돌리지 못합니다)"
 
+    # ── 문 ──────────────────────────────────────────────────────────────
+
+    def gate(self, body):
+        """앱이 AI에 보내려는 요청을 마지막으로 살펴, 훅을 거치지 않은 글도 가린다(/btw, !로 돌린 명령, 실패한 명령의 출력 따위).
+
+        선생님 쪽에서 가는 글만 본다. AI가 쓴 글은 가린 것을 보고 쓴 것이고, 생각한 글은 한 글자만 바뀌어도 거절된다.
+        앱이 붙인 안내문은 길고 이름이 없어, 아는 이름이 남았는지만 본다."""
+        texts = {}  # 글마다, 이름을 새로 찾아볼 것인지
+
+        def walk(value, change, find=True):
+            if isinstance(value, str):
+                return change(value, find and not value.lstrip().startswith("<system-reminder>"))
+            if isinstance(value, list):
+                return [walk(v, change, find) for v in value]
+            if value.get("type") in ("image", "document") and value.get("source", {}).get("type") != "text":
+                return {"type": "text", "text": UNSEEN}
+            return {k: walk(v, change, find) if k in ("text", "content", "title", "context") or k == "source" and isinstance(v, dict)
+                    or k == "data" and value.get("type") == "text" else v for k, v in value.items()}
+
+        def both(change):
+            return {**body, **({"system": walk(body["system"], change, False)} if body.get("system") else {}),
+                    "messages": [m if m["role"] == "assistant" else walk(m, change, m["role"] == "user") for m in body["messages"]]}
+        both(lambda text, find: texts.update({text: texts.get(text) or find}))
+        while True:
+            if self.grown:
+                self.grown, known = False, list(self.seen)
+                left = self.guard.call("check", {"scope": self.scope, "texts": {str(n): plain(self.seen[text]) for n, text in enumerate(known)}})["left"]
+                for n in left:
+                    del self.seen[known[int(n)]]
+            fresh = [text for text in texts if text not in self.seen]
+            if not fresh:
+                return both(lambda text, find: self.seen[text])
+            left = set(self.guard.call("check", {"scope": self.scope, "texts": {str(n): plain(text) for n, text in enumerate(fresh)}})["left"])
+            todo = [text for n, text in enumerate(fresh) if texts[text] or str(n) in left]
+            made = self.mask({str(n): plain(text) for n, text in enumerate(todo)}) if todo else {}
+            self.seen |= {text: text for text in fresh} | {text: text if made[str(n)] == plain(text) else made[str(n)] for n, text in enumerate(todo)}
+
     # ── 훅 ──────────────────────────────────────────────────────────────
 
     def answer(self, event):
@@ -423,9 +479,11 @@ class Room:
                     self.reapply()
                     self.doubt = False
                 out = getattr(self, "on_" + name)(event) or {}
-            except Fault:
+            except Exception:
                 self.doubt = True
-                raise
+                if name != "PostToolUse":
+                    raise  # 앱이 하던 일을 막는다
+                out = self.wipe(event)  # 도구는 이미 돌아, 막아도 결과가 AI에 간다. 지운 것으로 바꾼다
             finally:
                 if self.direct and name == "UserPromptSubmit":
                     self.outbox[turn] = self.send
@@ -528,15 +586,15 @@ class Room:
         if event["tool_name"] == "view_image" or event["tool_name"] == "Read" and path and shows_picture(self.work / path):
             return {"own": {"permissionDecision": "deny", "permissionDecisionReason": "그림과 PDF에는 가리지 못한 이름이나 얼굴이 있을 수 있어 열지 않습니다. 글과 표만 보고 일하세요. 문서 안의 그림은 그대로 두면 됩니다."}}
         if path and event["tool_name"] in ("Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep") and not self.inside(path) \
-                or any(str(p) in command for p in (self.folder, self.home / "guard", self.state_file)):
+                or any(form in flat(command) for p in (self.folder, self.home / "guard", self.state_file) for form in spellings(p)):
             return {"own": {"permissionDecision": "deny", "permissionDecisionReason": "작업 폴더 밖의 파일은 가려지지 않아 열지 않습니다. 이 폴더 안의 가린 사본을 쓰세요."}}
 
     def untouched(self, path):
         return path.is_file() and any(self.work / item["room"] == path and item["stamp"] == digest(path) for item in self.state["in"].values())
 
-    def on_PostToolUse(self, event):
-        """AI에게 가는 도구 결과를 가린다. 내가 놓은 그대로인 사본을 읽은 것만 지나친다."""
-        path = event["tool_input"].get("file_path") or event["tool_input"].get("notebook_path")
+    def walker(self, event):
+        """도구 결과의 글마다 바꾸는 일을 한다. 앱에 든 도구는 결과의 꼴이 어긋나면 앱이 바꾼 것을 버리고 원래 것을 쓰므로, 숫자와 type은 그대로 둔다."""
+        fixed = not event["tool_name"].startswith("mcp__")
 
         def walk(value, change, key=lambda k: k):
             if isinstance(value, list):
@@ -544,31 +602,37 @@ class Room:
             if isinstance(value, dict) and value.get("type") == "image":
                 return {"type": "text", "text": UNSEEN}
             if isinstance(value, dict):
-                return {key(k): walk(v, change, key) for k, v in value.items()}
-            if value is None or isinstance(value, bool):
+                return {key(k): v if k in ("type", "mode") and v in FORMS else walk(v, change, key) for k, v in value.items()}
+            if value is None or isinstance(value, bool) or fixed and isinstance(value, (int, float)):
                 return value
             if isinstance(value, str) and is_picture(value):
                 return UNSEEN
             made = change(plain(str(value)))  # 숫자로 적힌 학번도 본다
             return value if made == str(value) else made
+        return walk
 
-        found = []
+    def wipe(self, event):
+        made = self.walker(event)(event["tool_response"], lambda s: WIPED, lambda k: k if re.fullmatch(r"\w+", k, re.A) and not k.isdigit() else WIPED)
+        return {"own": {"updatedToolOutput": made}}
+
+    def on_PostToolUse(self, event):
+        """AI에게 가는 도구 결과를 가린다. 내가 놓은 그대로인 사본을 읽은 것만 지나친다."""
+        path = event["tool_input"].get("file_path") or event["tool_input"].get("notebook_path")
+        found, walk = [], self.walker(event)
         walk(event["tool_response"], lambda s: found.append(s) or s, lambda k: found.append(k) or k)
         if event["tool_name"] == "Read" and path and self.untouched(Path(path).resolve()):
             return self.remember(event, found)
-        try:
-            masked = list(self.mask({str(n): s for n, s in enumerate(found)}).values()) if found else []
-            self.remember(event, masked)
-            masked = iter(masked)
-            made = walk(event["tool_response"], lambda s: next(masked), lambda k: next(masked))
-        except Fault:
-            self.doubt = True
-            made = walk(event["tool_response"], lambda s: WIPED, lambda k: k if re.fullmatch(r"\w+", k, re.A) and not k.isdigit() else WIPED)
+        masked = list(self.mask({str(n): s for n, s in enumerate(found)}).values()) if found else []
+        self.remember(event, masked)
+        masked = iter(masked)
+        made = walk(event["tool_response"], lambda s: next(masked), lambda k: next(masked))
         if made != event["tool_response"]:
             return {"own": {"updatedToolOutput": made}}
 
     def on_Stop(self, event):
         self.collect()
+        if self.quiet:
+            return
         news = self.report()
         if news:
             return {"systemMessage": news}

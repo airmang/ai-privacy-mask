@@ -21,6 +21,7 @@ from html import escape, unescape
 from itertools import accumulate
 from pathlib import Path
 from threading import Lock
+from unicodedata import normalize
 from uuid import uuid4
 
 from hwpx import HwpxDocument
@@ -73,6 +74,7 @@ PATTERNS = [
 ]
 # 뒤에 "생"이 붙은 날짜. 이름 뒤 괄호에 든 날짜는 이름을 찾은 뒤에 본다(_find_numbers). 그냥 옛 날짜(법령, 고시, 역사)는 생일로 보지 않는다.
 _DAY = r"(?:19|20)\d{2}\s?[-./년]\s?\d{1,2}\s?[-./월]\s?\d{1,2}(?!\d)일?"
+_SHORT_DAY = r"(?P<y>(?:19|20)?\d{2})\s?(?P<at>[-./년])\s?(?:0?[1-9]|1[0-2])\s?(?:(?!년)(?P=at)|월)\s?(?:0?[1-9]|[12]\d|3[01])(?!\d|[-./]\d)일?"
 BIRTH = re.compile(rf"(?<!\d)(?P<v>{_DAY})(?=\s?\.?\s?생(?:으로|이|인|의|은|[^가-힣]|$))")
 LABEL = re.compile(r"(?:교사|학생|담임|보호자|학부모|작성자?|상담자|담당자?|신고자|성명|이름|선생님|어머니|아버지)\s?[:：]\s?([가-힣]{2,4})(?=\s*(?:$|[,/(|·]|학생|교사|선생))")
 # 학년 한 자리, 반 두 자리, 번호 두 자리. 금액이나 수량은 뺀다.
@@ -536,6 +538,11 @@ def _find_numbers(book: Book, lines: list[str]) -> None:
             found.append((m[1], "학번"))
         for m in re.finditer(fake + r"[가-힣\s]{0,12}\(\s?(" + _DAY + r")(?=\.?\s?\))", masked):  # '임도현(2009. 8. 9.)'. '개정(2024. 3. 1.)'은 생일이 아니다
             found.append((m[1], "생년월일"))
+        # '김하늘 2009.3.4', '김하늘 (09.03.04) 남'. 이름 바로 뒤의 요즘 날짜는 상담일이나 전입일이고, 다섯 해보다 오래된 날짜는 생일로 본다.
+        for m in re.finditer(fake + r"(?:\s?(?:학생|[군양](?![가-힣])))?[\s|/:(,·]{1,4}(" + _SHORT_DAY + ")", masked):
+            year = int(m["y"])
+            if (year if year > 99 else year + (2000 if year <= date.today().year % 100 else 1900)) <= date.today().year - 5:
+                found.append((m[1], "생년월일"))
     for value, kind in found:
         book.add(value, kind)
 
@@ -709,10 +716,15 @@ def _unescape(text: str) -> str:
     return re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)) if 0xAC00 <= int(m[1], 16) <= 0xD7A3 else m[0], text)
 
 
+def compose(text: str) -> str:
+    """맥은 파일 이름의 한글을 자모로 풀어 적기도 한다. 눈에는 같아도 다른 글자라 이름표와 맞지 않으므로 모아 적는다."""
+    return re.sub("[\u1100-\u11ff]+", lambda m: normalize("NFC", m[0]), text)
+
+
 def _decode(data: bytes) -> str:
     for code in ("utf-8-sig", "cp949"):
         try:
-            return _unescape(data.decode(code))
+            return compose(_unescape(data.decode(code)))
         except UnicodeDecodeError:
             continue
     raise EditError("글자 형식을 알 수 없는 파일입니다.")

@@ -13,25 +13,38 @@ import re
 import secrets
 import shlex
 import shutil
+import ssl
 import subprocess
 import sys
 import threading
+from urllib.error import HTTPError
+from urllib.request import HTTPSHandler, Request, build_opener
 
 from room import GUARD, Fault, Room
 
 EVENTS = {"UserPromptSubmit": 120, "PreToolUse": 30, "PostToolUse": 300, "Stop": 300}  # 기다리는 초
+OLDEST = (2, 1, 348)  # 이보다 앞선 Claude Code는 붙여 넣은 그림을 훅에 알리지 않고, 더 앞선 것은 훅이 실패해도 그냥 보낸다
+# @로 부른 파일과 편집기에서 연 파일은 앱이 훅을 거치지 않고 끼워 넣으므로 끈다.
+SHUT = {"disableAllHooks": False, "env": {"CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1", "CLAUDE_CODE_AUTO_CONNECT_IDE": "false"}}
+OPENERS = {"--settings", "--bare", "--safe-mode", "--ide", "--bg", "--background", "--file"}  # 훅을 끄거나, 훅을 거치지 않고 자료를 넣는 것
+
+UPSTREAM = os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/")
+TRUST = ssl.create_default_context()
+if os.environ.get("NODE_EXTRA_CA_CERTS"):  # 학교 망의 인증서를 Claude Code에 따로 알려 둔 PC
+    TRUST.load_verify_locations(os.environ["NODE_EXTRA_CA_CERTS"])
+OUT = build_opener(HTTPSHandler(context=TRUST))
 
 
 def claude(room, url, rest):
     """HTTP 훅을 바로 부른다. 실패하면 하던 일을 막는다(onFailure). 화면의 글도 훅(MessageDisplay)이 되돌린다."""
     hooks = {event: [{"hooks": [{"type": "http", "url": url, "timeout": wait, "onFailure": "block", "headers": {"Authorization": "Bearer $AEGIS_TOKEN"}, "allowedEnvVars": ["AEGIS_TOKEN"]}]}]
              for event, wait in {**EVENTS, "MessageDisplay": 10}.items()}
-    if not {"-p", "--print"} & set(rest):  # 창에서는 막힌 말이 입력칸에 되돌아와 ㅇ만 치기 어렵다. 가린 말을 훅이 따로 보낸다
+    room.quiet = bool({"-p", "--print"} & set(rest))
+    if not room.quiet:  # 창에서는 막힌 말이 입력칸에 되돌아와 ㅇ만 치기 어렵다. 가린 말을 훅이 따로 보낸다
         room.direct = True
-        command = subprocess.list2cmdline if os.name == "nt" else shlex.join
-        hooks["UserPromptSubmit"][0]["hooks"].append({"type": "command", "command": command([sys.executable, str(Path(__file__).with_name("post.py")), "120", "wake"]), "asyncRewake": True, "timeout": 120})
+        hooks["UserPromptSubmit"][0]["hooks"].append({"type": "command", "command": sys.executable, "args": [str(Path(__file__).with_name("post.py")), "120", "wake"], "asyncRewake": True, "timeout": 120})
     config = room.base / "settings.json"
-    config.write_text(json.dumps({"hooks": hooks}), encoding="utf-8")
+    config.write_text(json.dumps({"hooks": hooks, **SHUT, "env": {**SHUT["env"], "ANTHROPIC_BASE_URL": url.rstrip("/")}}), encoding="utf-8")
     return ["--settings", str(config), "--append-system-prompt", room.guide, *rest]
 
 
@@ -64,8 +77,41 @@ def serve(room, token, shape):
         def log_message(self, *args):
             pass
 
+        def do_GET(self):
+            self.forward(None)
+
+        def forward(self, body):
+            """Claude Code가 AI에 보내는 요청(ANTHROPIC_BASE_URL). 훅을 거치지 않은 글까지 여기서 마지막으로 가려 넘기고, 답은 그대로 흘린다."""
+            try:
+                if body and self.path.startswith("/v1/messages"):
+                    with room.lock:
+                        body = json.dumps(room.gate(json.loads(body)), ensure_ascii=False).encode()
+            except Exception as error:
+                print(f"가리개 오류: {type(error).__name__}", file=sys.stderr)
+                return self.reply(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "가리개가 답하지 않아 보내지 않았습니다."}})
+            headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "content-length", "connection", "transfer-encoding")}
+            try:
+                answer = OUT.open(Request(UPSTREAM + self.path, body, headers, method=self.command), timeout=900)
+            except HTTPError as error:
+                answer = error
+            except OSError:
+                return self.reply(502, {"type": "error", "error": {"type": "api_error", "message": "AI 서버에 닿지 못했습니다."}})
+            with answer:
+                self.send_response(answer.status)
+                for name, value in answer.headers.items():
+                    if name.lower() not in ("connection", "transfer-encoding", "content-length"):
+                        self.send_header(name, value)
+                self.end_headers()
+                try:
+                    while part := answer.read1(65536):
+                        self.wfile.write(part)
+                except OSError:
+                    pass  # 선생님이 답을 멈췄거나 연결이 끊겼다. 앱이 안다
+
         def do_POST(self):
             body = self.rfile.read(int(self.headers.get("content-length", 0)))
+            if self.path != "/":
+                return self.forward(body)
             if not secrets.compare_digest(self.headers.get("authorization", ""), f"Bearer {token}"):
                 return self.reply(403, {})
             try:
@@ -119,11 +165,19 @@ def main():
     args = parser.parse_args(argv[:at])
     if not args.folder.is_dir():
         parser.error("폴더가 없습니다.")
+    if args.roster and not args.roster.is_file():
+        parser.error(f"명단 파일이 없습니다: {args.roster}")
     program = shutil.which(args.app)
     if not program:
         parser.error(f"{args.app}가 깔려 있지 않습니다.")
 
     program = straight(program)
+    if args.app == "claude":
+        if barred := OPENERS & {word.partition("=")[0] for word in rest}:
+            parser.error(f"{', '.join(sorted(barred))}은(는) 가리지 않고 보낼 수 있어 함께 쓸 수 없습니다.")
+        told = subprocess.run([*program, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+        if not (found := re.match(r"(\d+)\.(\d+)\.(\d+)", told)) or tuple(map(int, found.groups())) < OLDEST:
+            sys.exit(f"Claude Code가 오래되어 가리기를 믿을 수 없습니다. claude update로 {'.'.join(map(str, OLDEST))} 이상으로 올려 주세요.")
 
     open_with, shape = APPS[args.app]
     room, token = Room(args.folder, args.home, args.app, args.guard), secrets.token_urlsafe(24)
@@ -146,6 +200,9 @@ def main():
         name, sign, value = word.partition("=") if word.startswith("-") and "=" in word else ("", "", word)
         return name + sign + (room.mask({"text": value})["text"] if value else "")
     rest = [cover(word) for word in rest]
+    if args.app == "claude" and not {"-p", "--print"} & set(rest):
+        print(f"이 폴더를 믿느냐고 물으면 Yes를 고르세요. 가린 사본이 있는 곳입니다: {room.work}\n"
+              "이름이 든 말을 치면 blocked라고 나옵니다. 오류가 아니라 가린 글로 바꿔 보냈다는 뜻입니다.", file=sys.stderr)
     url = f"http://127.0.0.1:{server.server_port}/"
     # AI가 짠 코드가 한글과 엑셀 파일을 다룰 수 있게 가리개의 파이썬을 먼저 찾게 한다.
     env = {**os.environ, "AEGIS_TOKEN": token, "AEGIS_URL": url, "PATH": os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")]),
@@ -164,6 +221,8 @@ def main():
         with room.lock:
             room.collect()
             print(room.report(), file=sys.stderr)
+            if args.app == "claude" and not room.quiet:
+                print("이어서 할 때도 꼭 이 도구로 여세요(폴더 뒤에 -- --continue). claude --resume으로 바로 열면 가려지지 않습니다.", file=sys.stderr)
         server.shutdown()
         room.guard.close()
     sys.exit(code)

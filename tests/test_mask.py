@@ -14,6 +14,8 @@ from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
 args = sys.argv[1:]
+if args == ["--version"]:
+    sys.exit(print("2.1.357 (Claude Code)"))
 hook = json.loads(Path(args[args.index("--settings") + 1]).read_text(encoding="utf-8"))["hooks"]["UserPromptSubmit"][0]["hooks"][0]
 
 
@@ -59,6 +61,7 @@ process.exit(spawnSync({json.dumps(sys.executable)}, [{json.dumps(str(tools / "a
     done = subprocess.run([command, str(folder), "--home", str(tmp_path / "home"), "--", "-p", "이서연 학생 기록을 요약해 줘"],
                           env=env, capture_output=True, text=True, encoding="utf-8", timeout=300)
     assert done.returncode == 0, done.stderr
+    assert "결과를 옮겨 두었습니다" in done.stderr
     args, seen, said = json.loads(log.read_text(encoding="utf-8"))
     sent = json.dumps([args[-1], seen, said], ensure_ascii=False)
     assert args[-2] == "-p" and args[-1].endswith("학생 기록을 요약해 줘")
@@ -68,3 +71,5 @@ process.exit(spawnSync({json.dumps(sys.executable)}, [{json.dumps(str(tools / "a
     assert (folder / "AI 결과/안내문.txt").read_text(encoding="utf-8") == "김민준 학생 안내문"
     assert {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()} == before
     assert load_workbook(folder / "성적.xlsx").active["B2"].value == "김민준"
+    wrong = subprocess.run([command, str(folder), "--roster", str(tmp_path / "없음.csv")], env=env, capture_output=True, text=True, encoding="utf-8")
+    assert wrong.returncode and "명단 파일이 없습니다" in wrong.stderr
