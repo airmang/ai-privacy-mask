@@ -436,30 +436,42 @@ class Room:
     def gate(self, body):
         """앱이 AI에 보내려는 요청을 마지막으로 살펴, 훅을 거치지 않은 글도 가린다(/btw, !로 돌린 명령, 실패한 명령의 출력 따위).
 
-        어느 칸에 무엇이 실릴지 앱이 정하므로 모두 보고, 글이 아닌 것(KEPT)만 뺀다. AI가 쓴 글은 가린 것을 보고 쓴 것이고, 생각한 글은 한 글자만 바뀌어도 거절되어 두어 둔다.
-        앱의 지시문과 도구 설명은 길고 모두 앱이 쓴 것이라, 아는 이름이 남았는지만 본다."""
+        어느 칸에 무엇이 실릴지 앱이 정하므로 모두 보고, 글이 아닌 것(KEPT)만 뺀다.
+        앱의 지시문과 도구 설명은 길고 모두 앱이 쓴 것이고, AI가 쓴 글은 가린 것을 보고 쓴 것이라, 아는 이름이 남았는지만 본다.
+        AI가 생각한 글은 한 글자만 바뀌어도 거절된다. 뒤늦게 안 이름이 들었으면 그 생각을 통째로 뺀다."""
         texts = {}  # 글마다, 이름을 새로 찾아볼 것인지
 
-        def walk(value, change, find=True):
+        def walk(value, change, find=True, kept=KEPT):
             if isinstance(value, str):
                 return change(value, find)
             if isinstance(value, list):
-                return [walk(v, change, find) for v in value]
-            if not isinstance(value, dict) or value.get("role") == "assistant":
+                return [walk(v, change, find, kept) for v in value]
+            if not isinstance(value, dict):
                 return value
+            if value.get("role") == "assistant" and isinstance(value.get("content"), list):
+                said = [block for block in (spoken(block, change) for block in value["content"]) if block]
+                return {**value, "content": said or [{"type": "text", "text": WIPED}]}
+            find &= value.get("role") != "assistant"
             if value.get("type") in ("image", "document") and not (isinstance(value.get("source"), dict) and value["source"].get("type") == "text"):
                 return {"type": "text", "text": UNSEEN}
-            return {k: v if k in KEPT or k == "data" and value.get("type") != "text" else walk(v, change, find) for k, v in value.items()}
+            return {k: v if k in kept or k == "data" and value.get("type") != "text" else walk(v, change, find, kept) for k, v in value.items()}
+
+        def spoken(block, change):
+            if block.get("type") == "thinking":
+                return block if change(block["thinking"], False) == block["thinking"] else None
+            if block.get("type") == "text":
+                return {**block, "text": change(block["text"], False)}
+            return {**block, "input": walk(block["input"], change, False, ())} if "input" in block else block
 
         def both(change):
             return {k: v if k in KEPT else walk(v, change, k not in ("system", "tools")) for k, v in body.items()}
-        both(lambda text, find: texts.update({text: texts.get(text) or find}))
+        both(lambda text, find: texts.update({text: texts.get(text) or find}) or text)
         while True:
-            if self.grown:
-                self.grown, known = False, list(self.seen)
+            if known := self.grown and list(self.seen):
                 left = self.guard.call("check", {"scope": self.scope, "texts": {str(n): plain(self.seen[text]) for n, text in enumerate(known)}})["left"]
                 for n in left:
                     del self.seen[known[int(n)]]
+            self.grown = False
             fresh = [text for text in texts if text not in self.seen]
             if not fresh:
                 return both(lambda text, find: self.seen[text])

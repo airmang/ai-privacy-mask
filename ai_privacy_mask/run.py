@@ -33,15 +33,20 @@ OPENERS = {"--settings", "--bare", "--safe-mode", "--ide", "--bg", "--background
 def way_out():
     """Claude Code가 가던 길 그대로 AI에 닿는다. (주소, 여는 것). 연결 설정은 그 앱의 설정 파일에 적혀 있을 수도 있고, 앱은 그것을 먼저 쓴다."""
     own = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "settings.json"
-    if own.is_file():
-        os.environ.update({k: str(v) for k, v in json.loads(own.read_text(encoding="utf-8-sig")).get("env", {}).items()})
-    if other := [name for name in ("BEDROCK", "VERTEX", "FOUNDRY", "ANTHROPIC_AWS") if os.environ.get("CLAUDE_CODE_USE_" + name, "0").lower() not in ("", "0", "false")]:
+    try:
+        os.environ.update({k: str(v) for k, v in (json.loads(own.read_text(encoding="utf-8-sig") or "{}").get("env") or {}).items()} if own.is_file() else {})
+    except (ValueError, AttributeError):
+        sys.exit(f"Claude Code 설정 파일을 읽지 못했습니다. 내용을 고쳐 주세요: {own}")
+    if other := [name for name in ("BEDROCK", "VERTEX", "FOUNDRY", "ANTHROPIC_AWS", "MANTLE", "ANTHROPIC_GOOGLE_CLOUD", "GATEWAY") if os.environ.get("CLAUDE_CODE_USE_" + name, "0").lower() not in ("", "0", "false", "no", "off")]:
         sys.exit(f"{other[0]}로 연결한 Claude Code는 보내는 글을 살필 수 없어 열지 않습니다.")
     trust = ssl.create_default_context()
     trust.verify_flags &= ~ssl.VERIFY_X509_STRICT  # 파이썬 3.13부터 까다로워져, 앱은 받는 학교 망의 인증서를 거절한다. 누가 서명했는지와 주소는 그대로 본다
     if os.environ.get("NODE_EXTRA_CA_CERTS"):  # 학교 망의 인증서를 Claude Code에 따로 알려 둔 PC
-        trust.load_verify_locations(os.environ["NODE_EXTRA_CA_CERTS"])
-    return os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/"), build_opener(HTTPSHandler(context=trust))
+        try:
+            trust.load_verify_locations(os.environ["NODE_EXTRA_CA_CERTS"])
+        except OSError:  # 앱도 이 파일이 없으면 알리고 지나간다
+            print(f"NODE_EXTRA_CA_CERTS의 인증서를 읽지 못했습니다: {os.environ['NODE_EXTRA_CA_CERTS']}", file=sys.stderr)
+    return (os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com").rstrip("/"), build_opener(HTTPSHandler(context=trust))
 
 
 def near():

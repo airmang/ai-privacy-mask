@@ -512,8 +512,12 @@ def _split(known: list[Book], keep: list[str], contents: list[tuple[str, str, tu
     return [{"key": key, **question} for key, question in out.items()]
 
 
+NOBODY = re.compile(r"\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b|\bno-?reply@[\w.-]+\w", re.I)  # 기계가 지은 번호와 받는 사람이 없는 메일 주소
+
+
 def _find_shapes(book: Book, text: str, bare: bool = True) -> None:
     """전화번호, 메일, 생일처럼 꼴만 보고 아는 것. bare가 거짓이면 아무 말 없이 적힌 다섯 자리 수나 A-01-02 같은 코드를 학번으로 보지 않는다."""
+    text = NOBODY.sub("\n", text)
     for s in detect_pii(text):
         if s["type"] != "name" and not BLANK.search(s["value"]):
             value = s["value"]
