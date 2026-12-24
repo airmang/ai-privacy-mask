@@ -211,13 +211,18 @@ class Guard:
                 raise Fault(-32004)
             if not path.is_file():
                 raise Fault(-32009)
-        if "texts" in p:
-            p = {**p, "texts": {key: privacy.compose(text) for key, text in p["texts"].items()}}
-        if method == "mask":
-            return self.mask(scope, {**p, **{key: [privacy.compose(word) for word in p[key]] for key in ("hide", "free") if key in p}})
+        given = p.get("texts", {})
+        if given:
+            p = {**p, "texts": {key: privacy.compose(text) for key, text in given.items()}}
         if method == "check":
             return self.check(scope, p)
-        return self.restore(scope, p)
+        if method == "mask":
+            out = self.mask(scope, {**p, **{key: [privacy.compose(word) for word in p[key]] for key in ("hide", "free") if key in p}})
+        else:
+            out = self.restore(scope, p)
+        # 바뀐 것이 없는 글은 받은 그대로 돌려준다. 풀어 적힌 한글이 든 주소를 모아 적으면 다른 주소가 된다
+        out["texts"] = {key: given[key] if text == p["texts"][key] else text for key, text in out["texts"].items()}
+        return out
 
     def roster(self, scope, room):
         """아테나가 정리한 명단과 교사가 직접 준 명단을 같은 꼴로 읽는다."""

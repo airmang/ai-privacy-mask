@@ -47,7 +47,7 @@ DOUBLE = ("남궁", "황보", "제갈", "사공", "선우", "서문", "독고", 
 NOT_NAMES = set("""한글 한컴 구글 유튜브 나이스 에듀파인 이지에듀 정보 안전 학년 학반 반장 부반장 학생 교사 담임 보호자 학부모 연락처 주소 성명 이름 번호 비고 관계 성별 남자 여자 소속
 직위 직급 학교 서명 날짜 일시 장소 내용 구분 해당 없음 미상 확인 피해 가해 관련 목격 신고 본인 부모 모친 부친 조부 조모 보호 위원 위원장 간사 교감 교장 전담기구 사안 학폭 상담
 기타 이상 이하 합계 인원 명단 전학 정학 출석 결석 지도 조치 도움 주의 공개 비공개 부분공개 인솔 담당 미정 추후 전체 공동 주무관 행정실 교무실 보건실 위클래스 성탄절 추석 설날 기안 기안문 세특 경기도
-한국사 세계사 국어 영어 수학 과학 사회 도덕 음악 미술 체육 기술 가정 진로 유관순 이순신 세종대왕""".split())
+한국사 세계사 국어 영어 수학 과학 사회 도덕 음악 미술 체육 기술 가정 진로 유관순 이순신 세종대왕 남다름""".split())
 TEACHER = r"선생|쌤|교사|담임|교감|교장|부장|주무관|강사|코치"
 FAMILY = r"보호자|학부모|어머니|아버지|모친|부친|친권자"
 
@@ -74,7 +74,8 @@ PATTERNS = [
 ]
 # 뒤에 "생"이 붙은 날짜. 이름 뒤 괄호에 든 날짜는 이름을 찾은 뒤에 본다(_find_numbers). 그냥 옛 날짜(법령, 고시, 역사)는 생일로 보지 않는다.
 _DAY = r"(?:19|20)\d{2}\s?[-./년]\s?\d{1,2}\s?[-./월]\s?\d{1,2}(?!\d)일?"
-_SHORT_DAY = r"(?P<y>(?:19|20)?\d{2})\s?(?P<at>[-./년])\s?(?:0?[1-9]|1[0-2])\s?(?:(?!년)(?P=at)|월)\s?(?:0?[1-9]|[12]\d|3[01])(?!\d|[-./]\d)일?"
+# 이름 바로 뒤의 날짜. 연도가 두 자리면 '09.03.04'처럼 자리를 채워 적은 것만 본다('10/5/8'은 점수다). 뒤에 '임용', '전입' 같은 말이 오면 그 일의 날짜다.
+_NEAR_DAY = r"(?P<v>(?P<y>(?:19|20)\d{2}) ?(?P<at>[-./년]) ?(?:0?[1-9]|1[0-2]) ?(?:(?!년)(?P=at)|월) ?(?:0?[1-9]|[12]\d|3[01])|(?P<s>\d{2})(?P<by>[-.])(?:0[1-9]|1[0-2])(?P=by)(?:0[1-9]|[12]\d|3[01]))(?!\d|[-./]\d|일?\.? ?(?![남여]|출생)[가-힣]{2})"
 BIRTH = re.compile(rf"(?<!\d)(?P<v>{_DAY})(?=\s?\.?\s?생(?:으로|이|인|의|은|[^가-힣]|$))")
 LABEL = re.compile(r"(?:교사|학생|담임|보호자|학부모|작성자?|상담자|담당자?|신고자|성명|이름|선생님|어머니|아버지)\s?[:：]\s?([가-힣]{2,4})(?=\s*(?:$|[,/(|·]|학생|교사|선생))")
 # 학년 한 자리, 반 두 자리, 번호 두 자리. 금액이나 수량은 뺀다.
@@ -179,7 +180,7 @@ class Book:
                             real = r"(?:(?<![가-힣])|" + "|".join(f"(?<={w})" for w in TITLES) + ")" + real + AFTER
                     else:
                         real = r"(?<![A-Za-z])" + real + r"(?![A-Za-z])"
-                elif p["real"].isdigit() or NUMBER.fullmatch(p["real"]):
+                elif p["real"].isdigit() or NUMBER.fullmatch(p["real"]) or p["kind"] == "생년월일" and p["real"][-1].isdigit():
                     real = r"(?<!\d)" + real + r"(?!\d)"
                 if p.get("explicit"):
                     word = re.escape(p["real"])
@@ -542,11 +543,11 @@ def _find_numbers(book: Book, lines: list[str]) -> None:
             found.append((m[1], "학번"))
         for m in re.finditer(fake + r"[가-힣\s]{0,12}\(\s?(" + _DAY + r")(?=\.?\s?\))", masked):  # '임도현(2009. 8. 9.)'. '개정(2024. 3. 1.)'은 생일이 아니다
             found.append((m[1], "생년월일"))
-        # '김하늘 2009.3.4', '김하늘 (09.03.04) 남'. 이름 바로 뒤의 요즘 날짜는 상담일이나 전입일이고, 다섯 해보다 오래된 날짜는 생일로 본다.
-        for m in re.finditer(fake + r"(?:\s?(?:학생|[군양](?![가-힣])))?[\s|/:(,·]{1,4}(" + _SHORT_DAY + ")", masked):
-            year = int(m["y"])
-            if (year if year > 99 else year + (2000 if year <= date.today().year % 100 else 1900)) <= date.today().year - 5:
-                found.append((m[1], "생년월일"))
+        # '김하늘 2009.3.4', '김하늘 (09.03.04) 남'. 요즘 날짜는 상담일이나 전입일이고, 학교에 다닐 만큼 오래된 날짜는 생일로 본다.
+        for m in re.finditer(fake + r"(?:\s?(?:학생|[군양](?![가-힣])))?[ \t|/:(,·]{1,4}" + _NEAR_DAY, masked):
+            year = int(m["y"] or m["s"])
+            if (year if year > 99 else year + (2000 if year <= date.today().year % 100 else 1900)) <= date.today().year - 6:
+                found.append((m["v"], "생년월일"))
     for value, kind in found:
         book.add(value, kind)
 
@@ -649,6 +650,7 @@ def _find_table(book: Book, names: ner.Names, grid: list[list]) -> None:
 
 MAYBE, SURE, SPACED_SURE, TYPED_SURE = 0.005, 0.3, 0.8, 0.95  # 모델이 본 확률. 이름 칸이나 호칭 앞처럼 이름이 올 자리에서는 MAYBE만 넘어도 받고, 그냥 글에서는 SURE를, '한 일'처럼 띄어 쓴 말은 SPACED_SURE를, 교사가 친 말은 TYPED_SURE를 넘어야 받는다
 CALLED = re.compile(rf"[ \u00a0]?(?:쌤|학생|[군양](?![가-힣])|{TEACHER}|{FAMILY})")  # 같은 줄에서만 본다. 다음 줄은 다른 글이라 "이어서"와 그 아래 "교사: …"가 호칭으로 이어지지 않는다
+DOES = re.compile(r"[가-힣](?:[을를게]|(?<!진)로|(?<![피가올])해) $")  # 바로 앞이 '토의를', '표로', '정리해'처럼 하는 일에 붙는 말. '피해 박재범.'과 '진로 박재범.'은 아니다
 TAIL = re.compile(r"(?<=^[가-힣]{3})(?:이랑|에게|한테|은|는|이|가|을|를|과|와|의|랑|도|아|야)$")
 
 
@@ -685,6 +687,10 @@ def _find_people(book: Book, names: ner.Names, whole: bool) -> None:
             continue
         # 같은 자료의 온전한 낱말로 나온 자리에서 대부분 이름으로 보이지 않는 말. 한 번 받으면 그 말이 나온 모든 자리가 가려진다
         if not CALLED.match(after) and not names.mostly(word, a, SURE, AFTER):
+            continue
+        # '토의를 이끎.', '힘이 자람.'처럼 문장을 맺는 명사형(-ㅁ)은 하는 일이지 이름이 아니다. 이름도 ㅁ으로 끝나는 것이 많아(김예림, 박재범) 앞말로 가른다.
+        # '발표자는 김예림.', '모둠장이 박재범.'은 이름이다. '이/가' 뒤에서는 성 없는 두 글자만 뺀다
+        if re.match(r"\.(?!\d)", after) and (DOES.search(before := names.text[max(0, a - 4):a]) or len(word) < 3 and re.search("[이가] $", before)) and "가" <= word[-1] <= "힣" and (ord(word[-1]) - ord("가")) % 28 in (10, 16):  # 받침 ㄻ, ㅁ
             continue
         if _common(word, OURS):  # 에이전트가 자기를 소개한 말. 명단이나 이름 칸에 적힌 같은 이름은 위에서 이미 책에 들어가 그대로 가린다
             continue

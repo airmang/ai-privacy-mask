@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ai-privacy-mask"
-version = "0.1.4"
+version = "0.1.5"
 description = "폴더의 개인정보를 가린 채 Claude Code나 Codex를 여는 명령"
 readme = "README.md"
 license = "AGPL-3.0-only"
