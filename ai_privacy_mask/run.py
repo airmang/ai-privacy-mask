@@ -57,6 +57,13 @@ def near():
     return dict.fromkeys(("NO_PROXY", "no_proxy"), ",".join(dict.fromkeys([*kept, "127.0.0.1"])))
 
 
+def own_env():
+    """Claude 앱이나 Claude Code 안에서 이 도구를 열면, 앱이 제 것으로 넘긴 값(CLAUDE_CODE_ENTRYPOINT 따위) 때문에 Claude Code가 우리 문을 쓰라는 설정을 버리고 AI로 바로 간다.
+    그 값들을 지워 터미널에서 연 것과 같게 한다."""
+    inside = {"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"} & os.environ.keys()
+    return {k: v for k, v in os.environ.items() if k != "ANTHROPIC_UNIX_SOCKET" and not (inside and k.startswith("CLAUDE") and k not in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH"))}
+
+
 def claude(room, url, rest):
     """HTTP 훅을 바로 부른다. 실패하면 하던 일을 막는다(onFailure). 화면의 글도 훅(MessageDisplay)이 되돌린다."""
     hooks = {event: [{"hooks": [{"type": "http", "url": url, "timeout": wait, "onFailure": "block", "headers": {"Authorization": "Bearer $AEGIS_TOKEN"}, "allowedEnvVars": ["AEGIS_TOKEN"]}]}]
@@ -268,7 +275,9 @@ def main():
               "이름이 든 말을 치면 blocked라고 나옵니다. 오류가 아니라 가린 글로 바꿔 보냈다는 뜻입니다.", file=sys.stderr)
     url = f"http://127.0.0.1:{server.server_port}/"
     # AI가 짠 코드가 한글과 엑셀 파일을 다룰 수 있게 가리개의 파이썬을 먼저 찾게 한다.
-    env = {**os.environ, "AEGIS_TOKEN": token, "AEGIS_URL": url, "PATH": os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")]), **near()}
+    env = {**(own_env() | {"ANTHROPIC_BASE_URL": url.rstrip("/")} if args.app == "claude" else os.environ), "AEGIS_TOKEN": token, "AEGIS_URL": url, "PATH": os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")]), **near()}
+    if "CLAUDE_CODE_OAUTH_TOKEN" in os.environ.keys() - env.keys():
+        print("Claude 앱 안에서 열어, 앱의 로그인 대신 이 PC에 저장된 로그인을 씁니다. 로그인하라고 나오면 터미널에서 claude를 열어 한 번 로그인하세요.", file=sys.stderr)
     command = [*program, *open_with(room, url, rest)]
     try:
         if args.app == "codex" and rest[:1] == ["exec"]:  # 창 없이 도는 답은 우리가 되돌려 보인다

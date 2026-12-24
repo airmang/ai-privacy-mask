@@ -1296,6 +1296,21 @@ def underline(book, text, hide, free, others, roster):
 def _send(book_path: str, protect: bool, texts: dict[str, str], files: list[dict], made: list[Path], placed: list[str], hide: list[str], others: list[Book], free: list[str] = (), since: int | None = None, ask_local: bool = True, roster: str = "", rescan: bool = False, listed_words=(), marked: bool = False, hints: dict | None = None) -> dict:
     """AI에게 보낼 글과 파일 사본을 만든다. files는 {path, name, folder}, placed는 AI 폴더에 이미 있는 파일.
     marked면 내준 표기는 그대로 둔다."""
+    if not protect:  # 교사가 보호를 끈 일은 찾지도 바꾸지도 않고 그대로 보낸다. 읽지 못하는 파일도 막지 않는다. 먼저 놓은 사본도 건드리지 않는다
+        sent, parts = [], [text.split("\n") for text in texts.values()]
+        for file in files:
+            source, target = Path(file["path"]), Path(file["folder"]) / file["name"]
+            _write(target, source.read_bytes())
+            made.append(target)
+            try:
+                content = extract(source)
+            except Exception:
+                sent.append({"name": file["name"], "text": "(글로 읽지 못해 원본 그대로 놓은 파일입니다.)"})
+                continue
+            sent.append({"name": file["name"], "text": _shown(*content)})
+            if not file.get("form"):  # 학교 양식은 모든 일에 놓으므로 민감하다고 알리지 않는다
+                parts += [[file["name"], *content[0]], [" | ".join(str(v) for v in row if v not in (None, "")) for grid in content[1] for row in grid]]
+        return {"texts": texts, "files": sent, "count": {}, "sensitive": any(SENSITIVE.search(line) for part in parts for line in part), "local": ""}
     for file in files:
         if Path(file["path"]).suffix.lower() not in READABLE:
             raise EditError(f"아직 읽지 못하는 형식이라 보내지 않았습니다: {file['name']}. 한글 문서는 hwpx로 저장해 주세요.")
@@ -1304,11 +1319,6 @@ def _send(book_path: str, protect: bool, texts: dict[str, str], files: list[dict
     contents = [extract(Path(f["path"])) for f in files]
     # 학교 양식은 모든 일에 놓으므로, 학교폭력 양식이 있다고 일마다 민감하다고 알리지 않는다.
     parts = [text.split("\n") for text in texts.values()] + [part for f, c in zip(files, contents) if not f.get("form") for part in ([f["name"], *c[0]], [" | ".join(str(v) for v in row if v not in (None, "")) for grid in c[1] for row in grid])]
-    if not protect:  # 교사가 보호를 끈 일은 찾지도 바꾸지도 않고 그대로 보낸다. 먼저 놓은 사본도 건드리지 않는다
-        for file in files:
-            _write(Path(file["folder"]) / file["name"], Path(file["path"]).read_bytes())
-            made.append(Path(file["folder"]) / file["name"])
-        return {"texts": texts, "files": [{"name": f["name"], "text": _shown(*c)} for f, c in zip(files, contents)], "count": {}, "sensitive": any(SENSITIVE.search(line) for part in parts for line in part), "local": ""}
     book = Book(book_path)
     had = len(book.pairs)  # 이미 있던 짝의 가명은 AI가 받았을 수 있어 바꾸지 않는다. since는 놓인 사본을 다시 가릴 범위만 정한다
     before = had if since is None else min(since, had)

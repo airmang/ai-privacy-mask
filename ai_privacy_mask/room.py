@@ -28,6 +28,7 @@ CODE = {".py", ".js", ".mjs", ".ts", ".sh", ".ps1", ".bat", ".pyc"}  # AI가 일
 YES = {"ㅇ", "응", "네", "예", "ㅇㅇ", "보내", "보내기", "y", "yes"}
 TEXT = {".txt", ".md", ".csv"}  # 파일을 못 다루는 가리개에도 글로 넘길 수 있는 것. json은 숫자로 적힌 학번을 표시로 바꾸면 깨져서 뺀다
 STUCK = "진짜 이름으로 되돌리지 못했거나 파일이 다른 프로그램에 열려 있어 아직 옮기지 못했습니다"
+STRAYED = "이 대화가 가리개를 거치지 않고 나가 여기서 멈췄습니다. 이 창을 닫고, 회사나 학교가 정한 Claude Code 연결 설정이 있는지 보세요"
 UNSEEN = "(그림은 가릴 수 없어 보여 주지 않습니다)"
 WIPED = "(가리지 못해 지운 내용)"
 KEPT = {"type", "id", "tool_use_id", "model", "role", "name", "tool_name", "signature", "media_type", "metadata", "cache_control", "required", "enum", "text_provenance"}  # 요청에서 글이 아닌 칸
@@ -655,6 +656,10 @@ class Room:
         return any(path.is_relative_to(p) for p in mine)
 
     def on_PreToolUse(self, event):
+        if self.passed is False:  # 도구를 부르라는 답이 왔는데 문을 지난 요청이 없다. 여기서 멈춰 도구의 결과는 나가지 않게 한다
+            self.strayed = True
+            self.tell(STRAYED, "이름이 가려지지 않았을 수 있습니다")
+            return {"continue": False, "stopReason": STRAYED}
         # 이 PC의 사용자 이름이 가려지면 AI는 작업 폴더의 자리도 가려진 채로 안다. 진짜 자리로 고쳐 준다
         here = re.compile(rf"(?:[A-Za-z]:|~)?[\\/][^\s'\"]*?rooms[\\/]+{re.escape(self.base.name)}[\\/]+work(?![\w.-])")
         given = {key: here.sub(lambda m: self.work.as_posix(), value) if key in ("file_path", "notebook_path", "path", "command") and isinstance(value, str) else value
@@ -720,7 +725,7 @@ class Room:
         self.collect()
         self.strayed = self.passed is False
         if self.strayed:
-            self.tell("이 대화가 가리개를 거치지 않고 나갔습니다. 회사나 학교가 정한 Claude Code 연결 설정이 있는지 보세요", "이름이 가려지지 않았을 수 있습니다")
+            self.tell(STRAYED, "이름이 가려지지 않았을 수 있습니다")
         if self.quiet:
             return
         news = self.report()
