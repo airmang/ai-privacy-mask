@@ -22,6 +22,17 @@ ai-privacy-mask <folder> --app codex    # Codex
 
 The guard and the app talk over RPP (Reversible Pseudonymization Protocol), so either side can be replaced. Plug in a guard for another language or field with `--guard "<command>"`. The draft specification, conformance tests and examples are in [rpp](rpp/README.en.md).
 
-Issues are welcome in English or Korean. Please use made-up values only.
+## Help wanted
+
+This was published early because one person cannot check everything.
+
+- Tell us what it missed or masked by mistake, and where installing or using it got stuck. Reports from Codex and macOS are especially useful.
+- Connect RPP to the agent you use. No outside developer has done so yet.
+- Build a guard for another language or field. The [conformance tests](rpp/conformance) check it against the specification.
+- If a specification for the same job already exists, point us to it.
+
+Open an [issue](https://github.com/airmang/ai-privacy-mask/issues) or a pull request, in English or Korean. **Use made-up values only.**
+
+## License
 
 The program is [AGPL-3.0](LICENSE). The [rpp](rpp) folder is [Apache-2.0](rpp/LICENSE), and so is the name model ([NOTICE.md](NOTICE.md)).
