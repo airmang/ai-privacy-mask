@@ -47,6 +47,10 @@ class Fault(Exception):
     pass
 
 
+class Gone(Exception):
+    """가리개가 끝나 버렸다. 파일 하나를 거절한 것(Fault)과 달리, 하던 일을 이어 가면 안 된다."""
+
+
 class Guard:
     """RPP 가리개를 자식 프로세스로 띄우고 한 줄에 한 메시지씩 주고받는다. 규격대로 답하는 가리개면 무엇이든 된다."""
 
@@ -58,8 +62,12 @@ class Guard:
         self.count += 1
         try:
             print(json.dumps({"jsonrpc": "2.0", "id": self.count, "method": method, "params": params}, ensure_ascii=False), file=self.process.stdin, flush=True)
-            answer = json.loads(self.process.stdout.readline())
-        except (OSError, ValueError) as error:
+            if not (line := self.process.stdout.readline()):
+                raise Gone("가리개가 멈췄습니다.")
+            answer = json.loads(line)
+        except OSError as error:
+            raise Gone("가리개가 멈췄습니다.") from error
+        except ValueError as error:
             raise Fault("가리개가 답하지 않습니다.") from error
         if answer["id"] != self.count:
             raise Fault("가리개가 다른 물음에 답했습니다.")
@@ -68,7 +76,10 @@ class Guard:
         return answer["result"]
 
     def close(self):
-        self.process.stdin.close()
+        try:
+            self.process.stdin.close()
+        except OSError:
+            pass  # 이미 끝났다
         self.process.wait(10)
 
 
@@ -148,6 +159,8 @@ class Room:
         self.quiet = False  # 창이 없어 앱이 훅의 알림을 보이지 않는다. 알릴 것은 끝날 때 한꺼번에 적는다
         self.passed, self.strayed = None, False  # passed: 요청이 문을 지난 적이 있는지. 문이 없는 앱은 None
         self.seen, self.grown = {}, False  # 문 앞에서 이미 살핀 글과 가린 글. grown: 그 뒤로 아는 이름이 늘었다
+        self.clean = set()  # 이미 살펴 가린 자료의 줄. AI가 그 자료를 읽을 때마다 처음부터 다시 살피지 않는다
+        self.broken = False  # 자료를 다 가리지 못한 채 창이 열렸다. 아무것도 내보내지 않는다
         self.direct, self.left, self.outbox = False, "", {}  # direct: 가린 말을 묻지 않고 앱에 따로 건넬 수 있는 창
         self.guard = Guard([*guard, "--home", str(home / ("guard" + other))])
         about = self.guard.call("initialize", {"protocol": "0.3", "host": {"name": app, "version": "0.1"}})
@@ -167,19 +180,37 @@ class Room:
 
     # ── 글 ──────────────────────────────────────────────────────────────
 
-    def look(self, texts, marked=True, hide=()):
-        """marked는 이미 준 표시가 섞여 있을 수 있는 글인지. 도구의 출력과 선생님이 화면을 보고 친 말이 그렇다."""
-        out = self.guard.call("mask", {"scope": self.scope, "marked": marked, "texts": texts, "hide": list(hide)})
+    def look(self, texts, marked=True, hide=(), noted=()):
+        """noted는 이미 살핀 글이라 아는 값만 바꾸면 되는 것. marked는 이미 준 표시가 섞여 있을 수 있는 글인지. 도구의 출력과 선생님이 화면을 보고 친 말이 그렇다."""
+        out = self.guard.call("mask", {"scope": self.scope, "marked": marked, "texts": texts, "hide": list(hide),
+                                       **({"hints": dict.fromkeys(noted, "seen")} if noted and "hints" in self.features else {})})
         self.grown |= bool(out["added"] or hide)
         for key in self.guard.call("check", {"scope": self.scope, "texts": out["texts"]})["left"]:
             out["texts"][key] = WIPED
         return out
 
-    def mask(self, texts):
-        out = self.look(texts)
+    def mask(self, texts, noted=()):
+        out = self.look(texts, noted=noted)
         if out["added"]:
             self.reapply()
         return out["texts"]
+
+    def note(self, texts):
+        self.clean.update(line.strip() for text in texts for line in text.split("\n"))
+
+    def noted(self, text):
+        """모든 줄이 이미 가린 자료의 것인지. 그런 글은 이름을 새로 찾지 않고, 아는 값이 남았는지만 본다.
+        앞에 붙은 것은 줄 번호로 보일 때만 지나친다. 네 자리부터는 학번이나 전화번호일 수 있어, 앞줄에서 하나씩 이어 온 것만 줄 번호다."""
+        last = None
+        for line in text.split("\n"):
+            if line.strip() and line.strip() not in self.clean:
+                number = re.match(r"\s*([1-9]\d*)(?:\t|→|[:-](?!\d))", line)
+                if not number or len(number[1]) > 3 and int(number[1]) - 1 != last:
+                    return False
+                last = int(number[1])
+                if (rest := line[number.end():].strip()) and rest not in self.clean:
+                    return False
+        return True
 
     def hide(self, words):
         """꼭 가릴 말. 어느 가리개든 한 번 넘기면 이 폴더에서는 늘 가린다."""
@@ -269,6 +300,8 @@ class Room:
                     target = vacant(target)
                     shutil.move(item["path"], target)
                     self.moved(str(rel), str(target.relative_to(self.work)), stamp)
+        if changed:
+            self.save()  # 아래에서 끊겨도, 옮긴 사본을 다음에 AI의 결과로 보지 않게 한다
         out = self.unclean()
         if out:
             changed = True
@@ -377,6 +410,8 @@ class Room:
                 shutil.move(item["path"], target)
                 at, stamp = str(target.relative_to(self.work)), digest(target)
                 self.state["in"][str(rel)], self.state["base"][at] = {"source": found[str(rel)], "room": at, "stamp": stamp}, stamp
+        self.save()  # 아래에서 끊겨도, 방금 놓은 사본을 다음에 AI의 결과로 보지 않게 한다
+        self.note(path.read_text(encoding="utf-8-sig") for item in self.state["in"].values() if (path := self.work / item["room"]).suffix.lower() in TEXT and path.is_file() and is_text(path))
         self.reapply()  # 나중에 읽은 자료에서 안 이름이 먼저 놓은 사본에 남았을 수 있다
         self.save()
         return len([rel for rel in fresh if str(rel) in self.state["in"]]), skipped + [rel for rel in found if rel not in self.state["in"]]
@@ -384,35 +419,37 @@ class Room:
     def collect(self):
         """AI가 만들거나 고친 파일을 진짜 값으로 되돌려 원래 폴더의 'AI 결과'에 둔다. 원본은 건드리지 않는다."""
         done = []
-        for path in self.files():
-            rel, stamp = str(path.relative_to(self.work)), digest(path)
-            if path.suffix.lower() in CODE or stamp == self.state["base"].get(rel):
-                continue
-            parts = path.relative_to(self.work).parent.parts
-            try:
-                with tempfile.TemporaryDirectory(dir=self.base) as room:
-                    made, name, note = self.back(path, Path(room))
-                    target = self.folder.joinpath(RESULTS, *(self.restore(p).replace("/", "_") for p in (parts[1:] if parts[:1] == (RESULTS,) else parts)), name)
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    last, stamp_there = self.placed.get(rel, (None, None))
-                    if last and last.is_file() and digest(last) == stamp_there and last.parent == target.parent:
-                        target = last  # 이 창에서 놓은 그대로다
-                    else:
-                        target = vacant(target)
-                    try:
-                        shutil.move(made, target)
-                    except PermissionError:  # 윈도에서 엑셀이나 한글로 열어 둔 파일은 바꿀 수 없다
-                        target = vacant(target)
-                        shutil.move(made, target)
-            except (Fault, OSError):
-                self.tell(STUCK, self.restore(rel))
-                continue
-            self.state["base"][rel], self.placed[rel] = stamp, (target, digest(target))
-            done.append(str(target.relative_to(self.folder)) + note)
-            self.news.get(STUCK, {}).pop(self.restore(rel), None)
-            self.tell("결과를 옮겨 두었습니다", done[-1])
-        if done:
-            self.save()
+        try:
+            for path in self.files():
+                rel, stamp = str(path.relative_to(self.work)), digest(path)
+                if path.suffix.lower() in CODE or stamp == self.state["base"].get(rel):
+                    continue
+                parts = path.relative_to(self.work).parent.parts
+                try:
+                    with tempfile.TemporaryDirectory(dir=self.base) as room:
+                        made, name, note = self.back(path, Path(room))
+                        target = self.folder.joinpath(RESULTS, *(self.restore(p).replace("/", "_") for p in (parts[1:] if parts[:1] == (RESULTS,) else parts)), name)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        last, stamp_there = self.placed.get(rel, (None, None))
+                        if last and last.is_file() and digest(last) == stamp_there and last.parent == target.parent:
+                            target = last  # 이 창에서 놓은 그대로다
+                        else:
+                            target = vacant(target)
+                        try:
+                            shutil.move(made, target)
+                        except PermissionError:  # 윈도에서 엑셀이나 한글로 열어 둔 파일은 바꿀 수 없다
+                            target = vacant(target)
+                            shutil.move(made, target)
+                except (Fault, OSError):
+                    self.tell(STUCK, self.restore(rel))
+                    continue
+                self.state["base"][rel], self.placed[rel] = stamp, (target, digest(target))
+                done.append(str(target.relative_to(self.folder)) + note)
+                self.news.get(STUCK, {}).pop(self.restore(rel), None)
+                self.tell("결과를 옮겨 두었습니다", done[-1])
+        finally:
+            if done:  # 도중에 멈춰도, 옮긴 것을 다음에 또 옮기지 않게 한다
+                self.save()
         return done
 
     def back(self, path, room):
@@ -439,6 +476,7 @@ class Room:
         어느 칸에 무엇이 실릴지 앱이 정하므로 모두 보고, 글이 아닌 것(KEPT)만 뺀다.
         앱의 지시문과 도구 설명은 길고 모두 앱이 쓴 것이고, AI가 쓴 글은 가린 것을 보고 쓴 것이라, 아는 이름이 남았는지만 본다.
         AI가 생각한 글은 한 글자만 바뀌어도 거절된다. 뒤늦게 안 이름이 들었으면 그 생각을 통째로 뺀다."""
+        self.settled()
         texts = {}  # 글마다, 이름을 새로 찾아볼 것인지
 
         def walk(value, change, find=True, kept=KEPT):
@@ -476,20 +514,28 @@ class Room:
             if not fresh:
                 return both(lambda text, find: self.seen[text])
             left = set(self.guard.call("check", {"scope": self.scope, "texts": {str(n): plain(text) for n, text in enumerate(fresh)}})["left"])
-            todo = [text for n, text in enumerate(fresh) if texts[text] or str(n) in left]
-            made = self.mask({str(n): plain(text) for n, text in enumerate(todo)}) if todo else {}
+            todo = [text for n, text in enumerate(fresh) if str(n) in left or texts[text] and not self.noted(text)]
+            made = self.mask({str(n): plain(text) for n, text in enumerate(todo)}, [str(n) for n, text in enumerate(todo) if self.noted(text)]) if todo else {}
             self.seen |= {text: text for text in fresh} | {text: text if made[str(n)] == plain(text) else made[str(n)] for n, text in enumerate(todo)}
 
     # ── 훅 ──────────────────────────────────────────────────────────────
 
-    def answer(self, event):
+    def answer(self, event, left=lambda: False):
         name, turn = event["hook_event_name"], (event.get("session_id"), event.get("prompt"))
         if name == "Wake":  # 친 말을 막은 뒤, 가린 말을 가지러 온다. 막는 훅과 함께 불리므로 그 답이 날 때까지 기다린다
-            end = time.time() + 120
-            while turn not in self.outbox and time.time() < end:
+            end = time.time() + 900
+            while turn not in self.outbox and time.time() < end and not left():
                 time.sleep(0.05)
-            return {"text": self.outbox.pop(turn, None)}
+            return {"text": None if left() else self.outbox.pop(turn, None)}
+        if name == "UserPromptSubmit":
+            self.outbox.pop(turn, None)  # 같은 말을 앞서 쳤다가 멈춘 것의 답이 남아 있을 수 있다
         with self.lock:
+            if name == "UserPromptSubmit" and left():
+                return {}  # 기다리는 동안 멈춘 말은 보내지 않는다
+            if self.broken and name == "UserPromptSubmit":
+                self.outbox[turn] = None
+                return {"decision": "block", "reason": "자료를 다 가리지 못해 아무것도 보내지 않습니다. 이 창을 닫고 다시 열어 주세요."}
+            self.settled()
             self.send = None
             try:
                 if self.doubt:  # 앞에서 가리개의 답을 받지 못했다. 다시 물어 놓은 자료까지 살핀 뒤에 잇는다
@@ -505,10 +551,16 @@ class Room:
                 out = self.wipe(event)  # 도구는 이미 돌아, 막아도 결과가 AI에 간다. 지운 것으로 바꾼다
             finally:
                 if self.direct and name == "UserPromptSubmit":
+                    if left():  # 가리는 도중에 멈췄다. 이어 쳐도 앞말을 이미 보낸 것으로 보지 않는다
+                        self.send, self.left = None, ""
                     self.outbox[turn] = self.send
         if "own" in out:
             out["hookSpecificOutput"] = {"hookEventName": name, **out.pop("own")}
         return out
+
+    def settled(self):
+        if self.broken:
+            raise Fault("자료를 다 가리지 못했습니다.")
 
     def sent(self, event):
         """이 대화에서 AI에 보낸 글을 적어 두는 자리. 이어서 여는 대화도 살필 수 있게 파일에 둔다."""
@@ -649,8 +701,15 @@ class Room:
         found, walk = [], self.walker(event)
         walk(event["tool_response"], lambda s: found.append(s) or s, lambda k: found.append(k) or k)
         if event["tool_name"] == "Read" and path and self.untouched(Path(path).resolve()):
+            self.note(found)
             return self.remember(event, found)
-        masked = list(self.mask({str(n): s for n, s in enumerate(found)}).values()) if found else []
+        texts = {str(n): s for n, s in enumerate(found)}
+        known = {n: s for n, s in texts.items() if self.noted(s)}
+        made = {**texts, **(self.mask(rest) if (rest := {n: s for n, s in texts.items() if n not in known}) else {})}
+        if left := self.guard.call("check", {"scope": self.scope, "texts": known})["left"] if known else []:  # 자료를 놓은 뒤에 안 이름이 있다
+            made |= self.mask({n: texts[n] for n in left}, left)
+        masked = [made[n] for n in texts]
+        self.note(masked)
         self.remember(event, masked)
         masked = iter(masked)
         made = walk(event["tool_response"], lambda s: next(masked), lambda k: next(masked))

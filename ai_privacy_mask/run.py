@@ -13,7 +13,9 @@ from pathlib import Path
 import re
 import secrets
 import shlex
+import select
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -21,7 +23,7 @@ import threading
 from urllib.error import HTTPError
 from urllib.request import HTTPSHandler, Request, build_opener
 
-from room import GUARD, Fault, Room
+from room import GUARD, Fault, Gone, Room
 
 EVENTS = {"UserPromptSubmit": 120, "PreToolUse": 30, "PostToolUse": 300, "Stop": 300}  # 기다리는 초
 OLDEST = (2, 1, 348)  # 이보다 앞선 Claude Code는 붙여 넣은 그림을 훅에 알리지 않고, 더 앞선 것은 훅이 실패해도 그냥 보낸다
@@ -58,12 +60,13 @@ def near():
 def claude(room, url, rest):
     """HTTP 훅을 바로 부른다. 실패하면 하던 일을 막는다(onFailure). 화면의 글도 훅(MessageDisplay)이 되돌린다."""
     hooks = {event: [{"hooks": [{"type": "http", "url": url, "timeout": wait, "onFailure": "block", "headers": {"Authorization": "Bearer $AEGIS_TOKEN"}, "allowedEnvVars": ["AEGIS_TOKEN"]}]}]
-             for event, wait in {**EVENTS, "MessageDisplay": 10}.items()}
+             for event, wait in {**EVENTS, "UserPromptSubmit": 900, "MessageDisplay": 10}.items()}  # 첫 말은 자료를 다 가릴 때까지 기다린다
+    hooks["UserPromptSubmit"][0]["hooks"][0]["statusMessage"] = "이름을 가리는 중"
     room.passed = False
     room.quiet = bool({"-p", "--print"} & set(rest))
     if not room.quiet:  # 창에서는 막힌 말이 입력칸에 되돌아와 ㅇ만 치기 어렵다. 가린 말을 훅이 따로 보낸다
         room.direct = True
-        hooks["UserPromptSubmit"][0]["hooks"].append({"type": "command", "command": sys.executable, "args": [str(Path(__file__).with_name("post.py")), "120", "wake"], "asyncRewake": True, "timeout": 120})
+        hooks["UserPromptSubmit"][0]["hooks"].append({"type": "command", "command": sys.executable, "args": [str(Path(__file__).with_name("post.py")), "900", "wake"], "asyncRewake": True, "timeout": 900})
     config = room.base / "settings.json"
     config.write_text(json.dumps({"hooks": hooks, **SHUT, "env": {**SHUT["env"], **near(), "ANTHROPIC_BASE_URL": url.rstrip("/")}}), encoding="utf-8")
     return ["--settings", str(config), "--append-system-prompt", room.guide, *rest]
@@ -140,10 +143,17 @@ def serve(room, token, shape, way=("", None)):
                 return self.reply(403, {})
             try:
                 event = json.loads(body)
-                self.reply(200, shape(room, event, room.answer(event)))
+                self.reply(200, shape(room, event, room.answer(event, self.left)))
             except Exception as error:  # 실패를 알려야 앱이 막는다. 내용은 적지 않는다
                 print(f"가리개 오류: {type(error).__name__}", file=sys.stderr)
                 self.reply(500, {})
+
+        def left(self):
+            """물어본 쪽이 답을 기다리지 않고 끊었는지. 앞의 일을 기다리는 동안 선생님이 Esc로 멈춘 것이다."""
+            try:
+                return bool(select.select([self.connection], [], [], 0)[0]) and not self.connection.recv(1, socket.MSG_PEEK)
+            except OSError:
+                return True
 
         def reply(self, code, data):
             raw = json.dumps(data, ensure_ascii=False).encode()
@@ -221,16 +231,38 @@ def main():
             room.learn(args.roster.resolve())
         except Fault as error:
             sys.exit(f"명단을 넣지 못했습니다: {error}")
-    print("자료를 가리는 중입니다…", file=sys.stderr)
-    count, skipped = room.bring()
+    def bring(started=None):
+        with room.lock:  # 자료를 다 가릴 때까지 훅과 AI로 가는 요청은 여기서 기다린다
+            if started:
+                started.set()
+            try:
+                count, skipped = room.bring()
+            except Exception:
+                room.broken = True
+                if not started:
+                    raise
+                return
+        for name in skipped if started else ():
+            room.tell("가릴 수 없어 넣지 않은 파일", name)
+        return count, skipped
+    # 창은 바로 열고 자료는 그동안 가린다. 여는 명령에 할 말이 적혀 있으면 자료 속 이름을 알아야 그 말을 가리므로 먼저 한다.
+    behind = None
+    if args.app == "claude" and set(rest) <= {"-c", "--continue"}:
+        behind = threading.Thread(target=bring, args=(started := threading.Event(),), daemon=True)
+        behind.start()
+        started.wait()
+        print("자료를 가리면서 창을 엽니다. 첫 말은 다 가린 뒤에 나갑니다.", file=sys.stderr)
+    else:
+        print("자료를 가리는 중입니다…", file=sys.stderr)
+        count, skipped = bring()
+        print(f"새로 가린 파일 {count}개" + (f". 가릴 수 없어 넣지 않은 파일: {', '.join(skipped)}" if skipped else ""), file=sys.stderr)
     if not args.roster:
         print("명단(--roster)을 넣지 않아, 가리개가 스스로 찾지 못하는 이름은 그대로 나갈 수 있습니다.", file=sys.stderr)
-    print(f"새로 가린 파일 {count}개" + (f". 가릴 수 없어 넣지 않은 파일: {', '.join(skipped)}" if skipped else ""), file=sys.stderr)
     # 여는 명령에 적은 첫 말도 가려서 넘긴다.
     def cover(word):
         name, sign, value = word.partition("=") if word.startswith("-") and "=" in word else ("", "", word)
         return name + sign + (room.mask({"text": value})["text"] if value else "")
-    rest = [cover(word) for word in rest]
+    rest = rest if behind else [cover(word) for word in rest]
     if args.app == "claude" and not {"-p", "--print"} & set(rest):
         print(f"이 폴더를 믿느냐고 물으면 Yes를 고르세요. 가린 사본이 있는 곳입니다: {room.work}\n"
               "이름이 든 말을 치면 blocked라고 나옵니다. 오류가 아니라 가린 글로 바꿔 보냈다는 뜻입니다.", file=sys.stderr)
@@ -248,8 +280,15 @@ def main():
         else:
             code = subprocess.run(command, cwd=room.work, env=env).returncode
     finally:
+        if behind and behind.is_alive():  # 다 가리기 전에 창을 닫았다. AI가 한 일이 없으니 기다리지 않는다
+            room.guard.process.kill()
+            behind.join()
         with room.lock:
-            room.collect()
+            try:
+                if room.guard.process.poll() is None:
+                    room.collect()
+            except Gone:
+                print("가리개가 멈춰 결과를 다 옮기지 못했습니다. 같은 폴더를 다시 열면 마저 옮깁니다.", file=sys.stderr)
             print(room.report(), file=sys.stderr)
             if args.app == "claude" and not room.quiet:
                 print("이어서 할 때도 꼭 이 도구로 여세요(폴더 뒤에 -- --continue). claude --resume으로 바로 열면 가려지지 않습니다.", file=sys.stderr)

@@ -333,7 +333,9 @@ class Book:
                 rest = ""
             else:
                 rest += part
-        return "".join(out) + rule.sub(put, rest)
+        made = "".join(out) + rule.sub(put, rest)
+        # 옆 글자가 표시로 바뀌면 그 옆의 짧은 말이 이제야 이름 꼴이 된다('하늘이 선생님'의 '이'). 다시 보아도 그대로일 때까지 가려야 살피는 쪽과 답이 같다. 붙은 말까지 가려도 되돌리면 원래 글이다
+        return made if made == text or trace else self.mask(made)
 
     def mask_words(self, text: str, trace=None) -> str:
         """교사의 말을 바꾼다. '민준이 보호자'의 '이'는 이름에 붙은 말이라 뗀다. 남기면 AI가 '민준이가'로 읽는다."""
