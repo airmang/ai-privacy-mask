@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-Claude Code나 Codex에 작업 폴더를 넘기기 전에 개인정보를 로컬에서 마스킹해 주는 CLI 래퍼입니다.
+AI 에이전트에 작업 폴더를 넘기기 전에 개인정보를 로컬에서 마스킹·복원해 주는 도구입니다. [RPP](rpp) 규격(JSON-RPC 2.0 over stdio)으로 어떤 에이전트나 앱에도 붙일 수 있으며, CLI에는 Claude Code와 Codex 어댑터가 기본 내장되어 있습니다.
 
 지정한 폴더의 문서에서 이름, 전화번호, 이메일, 주소, 생년월일, 학번을 `[학생1]`, `[전화1]` 같은 태그로 치환한 작업 사본을 만들고, 그 폴더에서 에이전트를 실행합니다. 에이전트가 만든 결과 파일만 원본 값으로 복원해 원래 폴더 안의 `AI 결과`에 저장합니다. 원본은 건드리지 않으며, 탐지와 치환은 전부 로컬(ONNX NER + 규칙)에서 돌아갑니다.
 
@@ -15,11 +15,13 @@ Claude Code나 Codex에 작업 폴더를 넘기기 전에 개인정보를 로컬
 
 ## 설치
 
-[uv](https://docs.astral.sh/uv/getting-started/installation/)와 Claude Code(또는 Codex) CLI가 필요합니다.
+[uv](https://docs.astral.sh/uv/getting-started/installation/)로 설치합니다.
 
 ```bash
 uv tool install git+https://github.com/airmang/ai-privacy-mask
 ```
+
+내장 CLI 런처로 바로 실행할 때는 Claude Code 또는 Codex CLI가 필요하며, 다른 에이전트에 연동하는 방법은 아래 [RPP](#rpp) 섹션과 [rpp/README.md](rpp/README.md)를 참고하세요.
 
 ## 사용법
 
@@ -45,7 +47,10 @@ ai-privacy-mask ./상담자료 --roster 명단.csv    # 명단(csv, xlsx) 제공
 
 ## RPP
 
-마스킹 엔진과 에이전트 런처 사이의 통신은 [RPP (Reversible Pseudonymization Protocol)](rpp) 초안 0.3으로 분리되어 있습니다. 규격을 구현한 별도 엔진이 있다면 `--guard` 옵션으로 바꿔 쓸 수 있습니다.
+마스킹 엔진과 에이전트 사이의 통신은 [RPP (Reversible Pseudonymization Protocol)](rpp) 초안 0.3으로 분리되어 있습니다.
+
+- JSON-RPC 2.0 표준 입출력으로 마스킹 엔진을 호출하면 어떤 에이전트나 앱에도 연동할 수 있습니다. 연동 방법과 적합성 테스트는 [rpp/README.md](rpp/README.md)에 있습니다.
+- 반대로 RPP 호환 마스킹 엔진을 따로 구현했다면 `--guard` 옵션으로 교체해 쓸 수 있습니다.
 
 ## 이슈 및 PR
 
