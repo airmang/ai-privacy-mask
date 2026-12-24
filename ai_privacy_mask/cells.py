@@ -325,7 +325,7 @@ def reword(data: bytes, change) -> bytes:
     """칸, 메모, 도형의 글을 바꾼다. 한 글이 여러 조각으로 나뉘어 있어도 이어서 본다."""
     parts = _parts(data)
     for name, part in parts.items():
-        if not re.match(r"xl/(?:sharedStrings|comments|worksheets|drawings|diagrams|charts)[^.]*\.xml$", name):
+        if not re.match(r"(?:xl/(?:sharedStrings|comments|worksheets|drawings|diagrams|charts)|ppt/(?!theme|slides/|notesSlides/))[^.]*\.xml$", name):
             continue
         root, touched = _xml(part), False
         for group in root.iter(MAIN + "si", MAIN + "is", MAIN + "text", DRAW + "p"):
@@ -343,14 +343,43 @@ def reword(data: bytes, change) -> bytes:
     return _pack(parts)
 
 
+CODES = re.compile(r'(&(?:"[^"]*"|K(?:[0-9A-F]{6}|\d\d[+-]\d{3})|\d{1,3}(?!\d*-)|[A-Za-z]))')  # 인쇄용 머리글에 글과 섞여 있는 글꼴, 크기, 자리 표시
+SETTINGS = re.compile(r"docProps/|\[Content_Types\]|(?:.*/)?(?:sharedStrings|styles|tableStyles|theme/[^/]+)\.xml$", re.I)
+
+
 def drawn(data: bytes) -> list[str]:
-    """엑셀과 파워포인트의 도형, 차트, 단추에 적힌 글."""
+    """엑셀의 칸과 파워포인트의 본문 말고 글이 적힐 수 있는 곳 전부: 도형, 차트, 인쇄용 머리글, 메모, 고르기 목록, 그림 설명, 저장된 다른 파일의 값.
+    자리를 하나씩 적어 두면 빠진 자리의 글을 살피지 않은 채 내보내므로, 글이 없는 설정만 빼고 모두 읽는다."""
     found = []
     for name, part in _parts(data).items():
-        if re.match(r"(?:xl|ppt)/(?:drawings|diagrams|charts)/[^/]+\.xml$", name):
-            root = _xml(part)
-            found += ["".join(t.text or "" for t in node.iter(DRAW + "t")) for node in root.iter(DRAW + "p")]
-            found += [node.text or "" for node in root.iter("{http://schemas.openxmlformats.org/drawingml/2006/chart}v")]
-        elif name.lower().endswith(".vml"):
+        if SETTINGS.match(name) or not re.search(r"\.(?:xml|rels|vml)$", name, re.I):
+            continue
+        if name.lower().endswith(".vml"):
             found += [unescape(re.sub(r"<[^>]*>", "", text)) for text in re.findall(r"<v:textbox.*?</v:textbox>", part.decode("utf-8", "replace"), re.S)]
-    return [text for text in found if text.strip()]
+            continue
+        if name.startswith("xl/worksheets/"):  # 칸은 따로 읽는다
+            part = re.sub(rb"<((?:\w+:)?sheetData)\b[^>]*>.*</\1>", b"", part, flags=re.S)
+        try:
+            root = _xml(part)
+        except etree.XMLSyntaxError:  # 다른 프로그램이 넣어 둔 조각. 문서를 여는 데는 지장이 없다
+            found += [unescape(a or b) for a, b in re.findall(r'>([^<>]+)<|="([^"<>]*[가-힣][^"<>]*)"', part.decode("utf-8", "replace"))]
+            continue
+        if re.match(r"ppt/slide(?:Master|Layout)s/", name):  # "마스터 제목 스타일을 편집하려면 클릭" 같은 안내
+            for hint in root.xpath("//*[local-name()='sp'][*[local-name()='nvSpPr']/*/*[local-name()='ph'][not(@type='ftr' or @hasCustomPrompt='1')]]"):
+                hint.getparent().remove(hint)
+        for node in root.iter(etree.Element):
+            kind = etree.QName(node).localname
+            if node.tag == DRAW + "p" or node.tag in (MAIN + "text", MAIN + "si"):
+                found.append("".join(t.text or "" for t in node.iter(DRAW + "t", MAIN + "t")))
+            elif kind.endswith(("Header", "Footer")):
+                found += CODES.split(node.text or "")[::2]
+            elif kind == "v" or kind != "t" and re.search("[^\\W\\d_]", node.text or ""):
+                found.append(node.text or "")
+            for key, value in node.items():
+                if key == "name" and kind in ("cmAuthor", "author"):
+                    found.append("작성자: " + value)
+                elif key == "name" and kind == "section":  # 발표 자료의 구역
+                    found.append(value)
+                elif key not in ("name", "typeface", "formatCode") and re.search(r"[가-힣@]|\d-\d{3,4}-\d{4}(?![\w-])", value):
+                    found.append(value)
+    return [text for text in dict.fromkeys(found) if text.strip()]

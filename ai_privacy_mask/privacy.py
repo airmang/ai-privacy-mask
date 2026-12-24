@@ -913,11 +913,13 @@ def _extract(ext: str, name: str, data: bytes) -> tuple[list[str], list[list[lis
         words = [str(c.value) if isinstance(c.value, str) else c.value.text or "" for c in cells if isinstance(c.value, str) or hasattr(c.value, "text")]
         there = set(words)  # 수식이 만든 글은 저장된 값에만 있다
         titles = [sheet.title.replace("〔", "[").replace("〕", "]") for sheet in book]
-        return titles + [c.comment.text for c in cells if c.comment] + xlsx.drawn(data) + more + words + [v for grid in grids for row in grid for v in row if isinstance(v, str) and v not in there], grids + inner
+        return titles + [c.comment.text for c in cells if c.comment] + [text for text in xlsx.drawn(data) if text not in there] + more + words + [v for grid in grids for row in grid for v in row if isinstance(v, str) and v not in there], grids + inner
     if ext == ".pptx":
         deck, (more, inner) = Presentation(io.BytesIO(data)), _inner(data)
         tables = [[[cell.text for cell in row.cells] for row in shape.table.rows] for slide in deck.slides for shape in slides.shapes(slide.shapes) if getattr(shape, "has_table", False) and shape.has_table]
-        return ["".join(r.text for r in p.runs) for slide in deck.slides for p in slides.paragraphs(slide)] + xlsx.drawn(data) + more, tables + inner
+        words = ["".join(r.text for r in p.runs) for slide in deck.slides for p in slides.paragraphs(slide)]
+        there = set(words)
+        return words + [text for text in xlsx.drawn(data) if text not in there] + more, tables + inner
     raise EditError(f"아직 읽지 못하는 형식입니다: {name}")
 
 
@@ -932,6 +934,11 @@ def _aside(data: bytes) -> list[str]:
                 found += [field for field in re.findall(r'<hp:fieldBegin [^<>]*\bname="([^"<>]+)"', text) if not PLAIN.fullmatch(field)]  # 수로만 된 이름은 바꾸지 않는 속성이다(_zip_texts)
                 found += ["작성자: " + who for who in re.findall(r'<hp:stringParam name="Author"[^<>]*>([^<>]+)<', text)]
                 found += re.findall(r"<hp:t(?: [^<>]*)?>([^<>]+)<", text) if "masterpage" in name.lower() else []
+                found += re.findall(r'<hp:[^<>]*\b(?:caption|displayText)="([^"<>]+)"', text)  # 단추와 고르기 목록
+            elif re.fullmatch(r"Chart/[^/]+\.xml", name, re.I):
+                found += re.findall(r"<(?:a:t|c:v)>([^<>]+)<", file.read(name).decode("utf-8"))
+            elif name == "Contents/header.xml":
+                found += ["작성자: " + who for who in re.findall(r'<hh:trackChangeAuthor [^<>]*\bname="([^"<>]+)"', file.read(name).decode("utf-8"))]
     return [unescape(text) for text in found]
 
 
@@ -987,7 +994,9 @@ def _zip_texts(data: bytes, change, parts: dict[str, bytes] = {}, final=False, s
                 kept = (lambda m: m[0].startswith("<v>") and PLAIN.fullmatch(m[2])) if info.filename.startswith("xl/worksheets/") else (lambda m: False)
                 new = text
                 if change:
-                    new = re.sub(r"(<[^<>]*>)([^<>]+)(?=<)", lambda m: m[1] + escape(change(unescape(m[2])), quote=False) if not kept(m) and change(unescape(m[2])) != unescape(m[2]) else m[0], text)
+                    # 인쇄용 머리글은 "&10담임 최민재"처럼 크기와 글이 붙어 있어 글만 떼어 바꾼다.
+                    new = re.sub(r"(<(?:\w+:)?(?:odd|even|first)(?:Header|Footer)>)([^<>]+)(?=<)", lambda m: m[1] + escape("".join(piece if n % 2 else change(piece) for n, piece in enumerate(xlsx.CODES.split(unescape(m[2])))), quote=False), new)
+                    new = re.sub(r"(<[^<>]*>)([^<>]+)(?=<)", lambda m: m[1] + escape(change(unescape(m[2])), quote=False) if not kept(m) and change(unescape(m[2])) != unescape(m[2]) else m[0], new)
                     new = re.sub(r'="([^"<>]*(?:[가-힣@]|\d{4})[^"<>]*)"', lambda m: '="' + escape(change(unescape(m[1]))) + '"' if not PLAIN.fullmatch(m[1]) and change(unescape(m[1])) != unescape(m[1]) else m[0], new)
                 new = re.sub(r"(<(?:\w+:)?author>)[^<]*(<)", r"\1\2", new) if info.filename.startswith("xl/") else new
                 new = re.sub(r'(<(?:\w+:)?person [^>]*displayName=")[^"]*', r"\1", new)
@@ -1114,6 +1123,7 @@ def convert(source: Path, change, number=None, data: bytes | None = None, final:
                     if run.text != piece:
                         run.text = piece
         deck.save(out)
+        out = io.BytesIO(xlsx.reword(out.getvalue(), change))
     else:
         raise EditError(f"아직 읽지 못하는 형식입니다: {source.name}")
     return _zip_texts(out.getvalue(), xml_change, final=final, seal=seal, number=number)
