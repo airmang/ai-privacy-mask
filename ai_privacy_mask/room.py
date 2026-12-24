@@ -30,13 +30,14 @@ TEXT = {".txt", ".md", ".csv"}  # 파일을 못 다루는 가리개에도 글로
 STUCK = "진짜 이름으로 되돌리지 못해 옮기지 못했습니다"
 UNSEEN = "(그림은 가릴 수 없어 보여 주지 않습니다)"
 WIPED = "(가리지 못해 지운 내용)"
+KEPT = {"type", "id", "tool_use_id", "model", "role", "name", "tool_name", "signature", "media_type", "metadata", "cache_control", "required", "enum", "text_provenance"}  # 요청에서 글이 아닌 칸
 FORMS = {"text", "create", "update", "content", "files_with_matches", "count"}  # 도구 결과의 꼴을 적는 말
 GIVEN = "선생님이 친 말에서 개인정보만 표시로 바꾼 것이다."
 GUIDE = """이 폴더의 자료는 개인정보를 가린 사본이다. {marks} 같은 대괄호 표시는 실제 이름과 번호를 대신한다.
 표시는 글자 그대로 쓴다. 풀어 쓰거나, 번호를 바꾸거나, 표시와 조사 사이에 다른 글자를 넣지 않는다.
 같은 표시는 같은 값이다. 그 밖에는 번호가 같아도 이어진 값이 아니다. 어느 학생의 전화인지는 번호가 아니라 같은 줄에 적힌 것으로 안다.{note}
 화면에 보이는 글과 이 폴더에 만들거나 고친 파일의 표시는 선생님 PC에서 진짜 값으로 되돌아가므로, 진짜 이름을 묻거나 찾지 않는다.
-결과 파일은 이 폴더에 저장한다. 차례가 끝나면 저절로 선생님 폴더로 옮겨진다. 폴더 밖의 파일은 읽지 않는다.
+명령에서는 이 폴더의 파일을 상대 경로로 부른다. 결과 파일은 이 폴더에 저장한다. 차례가 끝나면 저절로 선생님 폴더로 옮겨진다. 폴더 밖의 파일은 읽지 않는다.
 선생님이 원래 폴더나 그 안의 파일을 말하면 이 폴더의 같은 이름 사본을 뜻한다. 직접 열라고 해도 사본을 열어 답한다. 자료는 같고 이름만 가려져 있다.
 'AI 결과' 폴더에는 지난번까지 만든 결과가 있다. 지난 결과를 이어서 고칠 때는 그 폴더의 파일을 고친다.
 .hwpx, .xlsx, .pptx는 파이썬(python-hwpx, openpyxl, python-pptx)으로 읽고 쓸 수 있다."""
@@ -118,6 +119,11 @@ def flat(text):
     return re.sub(r"[\\/]+", "/", normalize("NFC", text)).lower()
 
 
+def named(path, command):
+    """명령이 이 자리를 부르는지. 이름이 그것으로 시작할 뿐인 다른 자리는 아니다."""
+    return any(re.search(rf"(?<![\w./~-]){re.escape(form.rstrip('/'))}(?![\w.-])", flat(command)) for form in spellings(path))
+
+
 def spellings(path):
     """명령에 적힐 수 있는 꼴들. C:/a, /c/a(윈도의 Git Bash), ~/a"""
     whole, home = flat(str(path)), flat(str(Path.home()))
@@ -140,6 +146,7 @@ class Room:
         self.lock = threading.RLock()  # 훅은 한꺼번에 여럿 온다. 이름표는 한 번에 하나만 고친다
         self.pending, self.doubt, self.wanted = None, False, []
         self.quiet = False  # 창이 없어 앱이 훅의 알림을 보이지 않는다. 알릴 것은 끝날 때 한꺼번에 적는다
+        self.passed, self.strayed = None, False  # passed: 요청이 문을 지난 적이 있는지. 문이 없는 앱은 None
         self.seen, self.grown = {}, False  # 문 앞에서 이미 살핀 글과 가린 글. grown: 그 뒤로 아는 이름이 늘었다
         self.direct, self.left, self.outbox = False, "", {}  # direct: 가린 말을 묻지 않고 앱에 따로 건넬 수 있는 창
         self.guard = Guard([*guard, "--home", str(home / ("guard" + other))])
@@ -429,23 +436,23 @@ class Room:
     def gate(self, body):
         """앱이 AI에 보내려는 요청을 마지막으로 살펴, 훅을 거치지 않은 글도 가린다(/btw, !로 돌린 명령, 실패한 명령의 출력 따위).
 
-        선생님 쪽에서 가는 글만 본다. AI가 쓴 글은 가린 것을 보고 쓴 것이고, 생각한 글은 한 글자만 바뀌어도 거절된다.
-        앱이 붙인 안내문은 길고 이름이 없어, 아는 이름이 남았는지만 본다."""
+        어느 칸에 무엇이 실릴지 앱이 정하므로 모두 보고, 글이 아닌 것(KEPT)만 뺀다. AI가 쓴 글은 가린 것을 보고 쓴 것이고, 생각한 글은 한 글자만 바뀌어도 거절되어 두어 둔다.
+        앱의 지시문과 도구 설명은 길고 모두 앱이 쓴 것이라, 아는 이름이 남았는지만 본다."""
         texts = {}  # 글마다, 이름을 새로 찾아볼 것인지
 
         def walk(value, change, find=True):
             if isinstance(value, str):
-                return change(value, find and not value.lstrip().startswith("<system-reminder>"))
+                return change(value, find)
             if isinstance(value, list):
                 return [walk(v, change, find) for v in value]
-            if value.get("type") in ("image", "document") and value.get("source", {}).get("type") != "text":
+            if not isinstance(value, dict) or value.get("role") == "assistant":
+                return value
+            if value.get("type") in ("image", "document") and not (isinstance(value.get("source"), dict) and value["source"].get("type") == "text"):
                 return {"type": "text", "text": UNSEEN}
-            return {k: walk(v, change, find) if k in ("text", "content", "title", "context") or k == "source" and isinstance(v, dict)
-                    or k == "data" and value.get("type") == "text" else v for k, v in value.items()}
+            return {k: v if k in KEPT or k == "data" and value.get("type") != "text" else walk(v, change, find) for k, v in value.items()}
 
         def both(change):
-            return {**body, **({"system": walk(body["system"], change, False)} if body.get("system") else {}),
-                    "messages": [m if m["role"] == "assistant" else walk(m, change, m["role"] == "user") for m in body["messages"]]}
+            return {k: v if k in KEPT else walk(v, change, k not in ("system", "tools")) for k, v in body.items()}
         both(lambda text, find: texts.update({text: texts.get(text) or find}))
         while True:
             if self.grown:
@@ -503,6 +510,8 @@ class Room:
 
     def leaked(self, event):
         """이 대화에서 이미 보낸 글에, 나중에 알게 된 이름이 있는지."""
+        if self.passed is not None:
+            return False  # 문이 있으면 지난 글도 다음 요청부터 가려져 나가므로 대화를 멈추지 않아도 된다
         path = self.sent(event)
         texts = {text for line in path.read_text(encoding="utf-8").split("\n") if line for text in json.loads(line)} if path.exists() else ()
         return bool(texts and self.guard.call("check", {"scope": self.scope, "texts": {str(n): text for n, text in enumerate(texts)}})["left"])
@@ -530,6 +539,8 @@ class Room:
                 masked = f"말이 길어 '{note.name}' 파일에 적어 두었다. 그 파일을 끝까지 읽고 그대로 한다."
             return masked
 
+        if self.strayed:
+            return stop("앞의 대화가 가리개를 거치지 않고 나갔습니다. 더 나가지 않게 보내지 않습니다. 회사나 학교가 정한 Claude Code 연결 설정이 있으면 이 도구를 쓸 수 없습니다.")
         if event.get("attachments"):
             return stop("그림과 PDF는 가릴 수 없어 보내지 않았습니다. 글로 옮기거나 한글·엑셀 파일로 폴더에 넣어 주세요.")
         def closed(masked):
@@ -580,14 +591,19 @@ class Room:
         return any(path.is_relative_to(p) for p in mine)
 
     def on_PreToolUse(self, event):
-        given = event["tool_input"]
+        # 이 PC의 사용자 이름이 가려지면 AI는 작업 폴더의 자리도 가려진 채로 안다. 진짜 자리로 고쳐 준다
+        here = re.compile(rf"(?:[A-Za-z]:|~)?[\\/][^\s'\"]*?rooms[\\/]+{re.escape(self.base.name)}[\\/]+work(?![\w.-])")
+        given = {key: here.sub(lambda m: self.work.as_posix(), value) if key in ("file_path", "notebook_path", "path", "command") and isinstance(value, str) else value
+                 for key, value in event["tool_input"].items()}
         path = given.get("file_path") or given.get("notebook_path") or given.get("path")
         command = str(given.get("command", ""))
         if event["tool_name"] == "view_image" or event["tool_name"] == "Read" and path and shows_picture(self.work / path):
             return {"own": {"permissionDecision": "deny", "permissionDecisionReason": "그림과 PDF에는 가리지 못한 이름이나 얼굴이 있을 수 있어 열지 않습니다. 글과 표만 보고 일하세요. 문서 안의 그림은 그대로 두면 됩니다."}}
         if path and event["tool_name"] in ("Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep") and not self.inside(path) \
-                or any(form in flat(command) for p in (self.folder, self.home / "guard", self.state_file) for form in spellings(p)):
+                or any(named(p, command) for p in (self.folder, self.home / "guard", self.state_file)):
             return {"own": {"permissionDecision": "deny", "permissionDecisionReason": "작업 폴더 밖의 파일은 가려지지 않아 열지 않습니다. 이 폴더 안의 가린 사본을 쓰세요."}}
+        if flat(str(given)) != flat(str(event["tool_input"])):
+            return {"own": {"updatedInput": given}}
 
     def untouched(self, path):
         return path.is_file() and any(self.work / item["room"] == path and item["stamp"] == digest(path) for item in self.state["in"].values())
@@ -631,6 +647,9 @@ class Room:
 
     def on_Stop(self, event):
         self.collect()
+        self.strayed = self.passed is False
+        if self.strayed:
+            self.tell("이 대화가 가리개를 거치지 않고 나갔습니다. 회사나 학교가 정한 Claude Code 연결 설정이 있는지 보세요", "이름이 가려지지 않았을 수 있습니다")
         if self.quiet:
             return
         news = self.report()

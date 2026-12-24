@@ -5,6 +5,7 @@
 가리는 일은 모두 room.py가 한다. 여기에는 앱마다 다른 것만 둔다.
 """
 import argparse
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -26,25 +27,40 @@ EVENTS = {"UserPromptSubmit": 120, "PreToolUse": 30, "PostToolUse": 300, "Stop":
 OLDEST = (2, 1, 348)  # 이보다 앞선 Claude Code는 붙여 넣은 그림을 훅에 알리지 않고, 더 앞선 것은 훅이 실패해도 그냥 보낸다
 # @로 부른 파일과 편집기에서 연 파일은 앱이 훅을 거치지 않고 끼워 넣으므로 끈다.
 SHUT = {"disableAllHooks": False, "env": {"CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1", "CLAUDE_CODE_AUTO_CONNECT_IDE": "false"}}
-OPENERS = {"--settings", "--bare", "--safe-mode", "--ide", "--bg", "--background", "--file"}  # 훅을 끄거나, 훅을 거치지 않고 자료를 넣는 것
+OPENERS = {"--settings", "--bare", "--safe-mode", "--ide", "--bg", "--background", "--file", "--cloud", "--teleport", "--remote-control", "--rc"}  # 훅을 끄거나, 훅을 거치지 않고 자료를 넣는 것
 
-UPSTREAM = os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/")
-TRUST = ssl.create_default_context()
-if os.environ.get("NODE_EXTRA_CA_CERTS"):  # 학교 망의 인증서를 Claude Code에 따로 알려 둔 PC
-    TRUST.load_verify_locations(os.environ["NODE_EXTRA_CA_CERTS"])
-OUT = build_opener(HTTPSHandler(context=TRUST))
+
+def way_out():
+    """Claude Code가 가던 길 그대로 AI에 닿는다. (주소, 여는 것). 연결 설정은 그 앱의 설정 파일에 적혀 있을 수도 있고, 앱은 그것을 먼저 쓴다."""
+    own = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "settings.json"
+    if own.is_file():
+        os.environ.update({k: str(v) for k, v in json.loads(own.read_text(encoding="utf-8-sig")).get("env", {}).items()})
+    if other := [name for name in ("BEDROCK", "VERTEX", "FOUNDRY", "ANTHROPIC_AWS") if os.environ.get("CLAUDE_CODE_USE_" + name, "0").lower() not in ("", "0", "false")]:
+        sys.exit(f"{other[0]}로 연결한 Claude Code는 보내는 글을 살필 수 없어 열지 않습니다.")
+    trust = ssl.create_default_context()
+    trust.verify_flags &= ~ssl.VERIFY_X509_STRICT  # 파이썬 3.13부터 까다로워져, 앱은 받는 학교 망의 인증서를 거절한다. 누가 서명했는지와 주소는 그대로 본다
+    if os.environ.get("NODE_EXTRA_CA_CERTS"):  # 학교 망의 인증서를 Claude Code에 따로 알려 둔 PC
+        trust.load_verify_locations(os.environ["NODE_EXTRA_CA_CERTS"])
+    return os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/"), build_opener(HTTPSHandler(context=trust))
+
+
+def near():
+    """우리 문은 이 PC 안에 있다. 프록시를 쓰는 망에서 앱이 가리기 전의 글을 프록시로 보내지 않게 한다."""
+    kept = [os.environ[name] for name in ("NO_PROXY", "no_proxy") if os.environ.get(name)]
+    return dict.fromkeys(("NO_PROXY", "no_proxy"), ",".join(dict.fromkeys([*kept, "127.0.0.1"])))
 
 
 def claude(room, url, rest):
     """HTTP 훅을 바로 부른다. 실패하면 하던 일을 막는다(onFailure). 화면의 글도 훅(MessageDisplay)이 되돌린다."""
     hooks = {event: [{"hooks": [{"type": "http", "url": url, "timeout": wait, "onFailure": "block", "headers": {"Authorization": "Bearer $AEGIS_TOKEN"}, "allowedEnvVars": ["AEGIS_TOKEN"]}]}]
              for event, wait in {**EVENTS, "MessageDisplay": 10}.items()}
+    room.passed = False
     room.quiet = bool({"-p", "--print"} & set(rest))
     if not room.quiet:  # 창에서는 막힌 말이 입력칸에 되돌아와 ㅇ만 치기 어렵다. 가린 말을 훅이 따로 보낸다
         room.direct = True
         hooks["UserPromptSubmit"][0]["hooks"].append({"type": "command", "command": sys.executable, "args": [str(Path(__file__).with_name("post.py")), "120", "wake"], "asyncRewake": True, "timeout": 120})
     config = room.base / "settings.json"
-    config.write_text(json.dumps({"hooks": hooks, **SHUT, "env": {**SHUT["env"], "ANTHROPIC_BASE_URL": url.rstrip("/")}}), encoding="utf-8")
+    config.write_text(json.dumps({"hooks": hooks, **SHUT, "env": {**SHUT["env"], **near(), "ANTHROPIC_BASE_URL": url.rstrip("/")}}), encoding="utf-8")
     return ["--settings", str(config), "--append-system-prompt", room.guide, *rest]
 
 
@@ -72,7 +88,9 @@ def for_codex(room, event, out):
     return out
 
 
-def serve(room, token, shape):
+def serve(room, token, shape, way=("", None)):
+    upstream, out = way
+
     class Hook(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -85,27 +103,28 @@ def serve(room, token, shape):
             try:
                 if body and self.path.startswith("/v1/messages"):
                     with room.lock:
+                        room.passed = True
                         body = json.dumps(room.gate(json.loads(body)), ensure_ascii=False).encode()
             except Exception as error:
                 print(f"가리개 오류: {type(error).__name__}", file=sys.stderr)
                 return self.reply(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "가리개가 답하지 않아 보내지 않았습니다."}})
             headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "content-length", "connection", "transfer-encoding")}
             try:
-                answer = OUT.open(Request(UPSTREAM + self.path, body, headers, method=self.command), timeout=900)
+                answer = out.open(Request(upstream + self.path, body, headers, method=self.command), timeout=900)
             except HTTPError as error:
                 answer = error
-            except OSError:
-                return self.reply(502, {"type": "error", "error": {"type": "api_error", "message": "AI 서버에 닿지 못했습니다."}})
+            except (OSError, HTTPException) as error:
+                return self.reply(502, {"type": "error", "error": {"type": "api_error", "message": f"AI 서버에 닿지 못했습니다: {error}"}})
             with answer:
-                self.send_response(answer.status)
-                for name, value in answer.headers.items():
-                    if name.lower() not in ("connection", "transfer-encoding", "content-length"):
-                        self.send_header(name, value)
-                self.end_headers()
                 try:
+                    self.send_response(answer.status)
+                    for name, value in answer.headers.items():
+                        if name.lower() not in ("connection", "transfer-encoding", "content-length"):
+                            self.send_header(name, value)
+                    self.end_headers()
                     while part := answer.read1(65536):
                         self.wfile.write(part)
-                except OSError:
+                except (OSError, HTTPException):
                     pass  # 선생님이 답을 멈췄거나 연결이 끊겼다. 앱이 안다
 
         def do_POST(self):
@@ -131,6 +150,9 @@ def serve(room, token, shape):
 
     class Server(ThreadingHTTPServer):
         allow_reuse_address = os.name != "nt"  # 윈도에서는 이 값이 같은 문을 둘이 여는 것을 허락한다
+
+        def handle_error(self, request, client_address):
+            pass  # 끊긴 연결의 긴 오류 글이 앱의 화면을 덮지 않게 한다
 
     # 폴더마다 정해진 문 하나. 같은 폴더를 두 번 열면 이름표를 서로 덮어쓰므로 둘째는 열리지 않게 한다.
     server = Server(("127.0.0.1", 20000 + int(room.scope, 16) % 20000), Hook)
@@ -179,10 +201,14 @@ def main():
         if not (found := re.match(r"(\d+)\.(\d+)\.(\d+)", told)) or tuple(map(int, found.groups())) < OLDEST:
             sys.exit(f"Claude Code가 오래되어 가리기를 믿을 수 없습니다. claude update로 {'.'.join(map(str, OLDEST))} 이상으로 올려 주세요.")
 
+        way = way_out()
+    else:
+        way = ("", None)
+
     open_with, shape = APPS[args.app]
     room, token = Room(args.folder, args.home, args.app, args.guard), secrets.token_urlsafe(24)
     try:
-        server = serve(room, token, shape)
+        server = serve(room, token, shape, way)
     except OSError:
         sys.exit("이 폴더는 이미 열려 있습니다. 먼저 연 창을 닫아 주세요.")
     if args.roster:
@@ -205,8 +231,7 @@ def main():
               "이름이 든 말을 치면 blocked라고 나옵니다. 오류가 아니라 가린 글로 바꿔 보냈다는 뜻입니다.", file=sys.stderr)
     url = f"http://127.0.0.1:{server.server_port}/"
     # AI가 짠 코드가 한글과 엑셀 파일을 다룰 수 있게 가리개의 파이썬을 먼저 찾게 한다.
-    env = {**os.environ, "AEGIS_TOKEN": token, "AEGIS_URL": url, "PATH": os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")]),
-           "NO_PROXY": ",".join(filter(None, [os.environ.get("NO_PROXY"), "127.0.0.1"]))}
+    env = {**os.environ, "AEGIS_TOKEN": token, "AEGIS_URL": url, "PATH": os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")]), **near()}
     command = [*program, *open_with(room, url, rest)]
     try:
         if args.app == "codex" and rest[:1] == ["exec"]:  # 창 없이 도는 답은 우리가 되돌려 보인다
