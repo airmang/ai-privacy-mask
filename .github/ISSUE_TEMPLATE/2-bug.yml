@@ -1,0 +1,26 @@
+name: 설치나 실행이 안 되는 것
+description: 깔리지 않거나, 오류가 나거나, 결과가 이상할 때
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 이슈는 누구나 볼 수 있습니다. 실제 이름이나 문서, 그것이 보이는 화면 그림과 기록은 올리지 말고 지어낸 것으로 바꿔 주세요.
+  - type: textarea
+    id: what
+    attributes:
+      label: 무엇을 했고 어떻게 되었나요
+      description: 친 명령과 나온 오류를 함께 적어 주세요.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 버전과 운영체제
+      placeholder: 0.1.8, Windows 11
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: 함께 쓴 앱과 버전
+      placeholder: Claude Code 2.1.348

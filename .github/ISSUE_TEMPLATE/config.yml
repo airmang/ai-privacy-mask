@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 개인정보가 새는 길, 보안 문제
+    url: https://athena-info.athena-school.workers.dev/tell
+    about: 공개 이슈에 적지 말고 여기로 알려 주세요.

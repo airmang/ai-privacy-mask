@@ -10,10 +10,14 @@ Apache-2.0([LICENSE](ai_privacy_mask/names/LICENSE)). [Timu-code/hahoe-ko-pii-ne
 |---|---|---|
 | [KDPII](https://doi.org/10.5281/zenodo.10968609) | Yonsei University Hansaem Kim's Lab, TSCIENTIFIC Co., Ltd. | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [korean-pii-dataset](https://huggingface.co/datasets/townboy/korean-pii-dataset) | townboy | CC BY 4.0 |
-| privacy-filter-openpii-masking (바탕 모델이 씀) | BCCard | CC BY 4.0 |
+| [privacy-filter-openpii-masking](https://huggingface.co/datasets/BCCard/privacy-filter-openpii-masking) (바탕 모델이 씀) | BCCard. [ai4privacy](https://huggingface.co/ai4privacy)의 pii-masking-openpii-1.5m에서 나옴 | CC BY 4.0 |
 | [mecab-ko-dic 2.1.1](https://bitbucket.org/eunjeon/mecab-ko-dic/)의 낱말 통계 | Yongwoon Lee, Yungho Yu | Apache-2.0 |
 | 학교 글 4,550편 | 지어낸 이름과 글 | 이 저장소 |
 
-추가 학습 때 [klue/roberta-large](https://huggingface.co/klue/roberta-large)로 만든 모델의 판정을 따라 배우게 했습니다. 그 가중치와 위 자료의 본문은 담지 않았습니다.
+추가 학습 때 [klue/roberta-large](https://huggingface.co/klue/roberta-large)로 만든 모델의 판정을 따라 배우게 했습니다. 이 모델의 페이지에는 라이선스가 적혀 있지 않고, KLUE 저장소는 CC BY-SA 4.0입니다. koelectra-small-v3의 페이지에도 라이선스가 없고, 만든 이의 [저장소](https://github.com/monologg/KoELECTRA)는 Apache-2.0입니다. 큰 모델의 가중치와 위 자료의 본문은 담지 않았습니다.
+
+## 이름 찾기 시험 (`benchmark`)
+
+지어낸 학교 글과 채점 도구이고 Apache-2.0([LICENSE](rpp/LICENSE))입니다. 글은 AI가 지었습니다.
 
 깔 때 함께 내려받는 파이썬 패키지는 이 저장소에 담지 않았고, 저마다의 라이선스를 따릅니다.

@@ -1,0 +1,30 @@
+name: 이름을 놓치거나 잘못 가린 것
+description: 가려야 할 말이 남았거나, 이름이 아닌 말이 가려졌을 때
+body:
+  - type: markdown
+    attributes:
+      value: 이슈는 누구나 볼 수 있고, 한 번 올린 글은 지워도 남을 수 있습니다. 실제 이름은 적지 말고, 같은 문제가 나오는 지어낸 문장으로 바꿔 주세요.
+  - type: textarea
+    id: text
+    attributes:
+      label: 지어낸 문장
+      placeholder: 3반 한누리가 발표를 맡음.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 어떻게 가려졌고, 어떻게 되어야 하나요
+      placeholder: '"한누리"가 그대로 남았습니다. [학생1]로 바뀌어야 합니다.'
+    validations:
+      required: true
+  - type: input
+    id: place
+    attributes:
+      label: 어디에 적힌 글인가요
+      placeholder: 입력창, 한글 문서의 표, 엑셀의 비고 칸
+  - type: input
+    id: version
+    attributes:
+      label: 버전
+      description: uv tool list로 볼 수 있습니다.
