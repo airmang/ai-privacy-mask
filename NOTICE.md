@@ -16,6 +16,8 @@ Apache-2.0([LICENSE](ai_privacy_mask/names/LICENSE)). [Timu-code/hahoe-ko-pii-ne
 
 추가 학습 때 [klue/roberta-large](https://huggingface.co/klue/roberta-large)로 만든 모델의 판정을 따라 배우게 했습니다. 이 모델의 페이지에는 라이선스가 적혀 있지 않고, KLUE 저장소는 CC BY-SA 4.0입니다. koelectra-small-v3의 페이지에도 라이선스가 없고, 만든 이의 [저장소](https://github.com/monologg/KoELECTRA)는 Apache-2.0입니다. 큰 모델의 가중치와 위 자료의 본문은 담지 않았습니다.
 
+`nouns.txt.gz`(보통 명사 목록)는 [은전한닢 mecab-ko-dic 2.1.1](https://bitbucket.org/eunjeon/mecab-ko-dic/downloads/)(Yongwoon Lee, Yungho Yu, Apache-2.0)의 일반 명사와 부사에서 한글 2~4자 낱말만 뽑아 고쳐 담은 것입니다.
+
 ## 이름 찾기 시험 (`benchmark`)
 
 지어낸 학교 글과 채점 도구이고 Apache-2.0([LICENSE](rpp/LICENSE))입니다. 글은 AI가 지었습니다.

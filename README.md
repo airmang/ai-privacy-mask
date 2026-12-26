@@ -24,7 +24,7 @@ uv tool install git+https://github.com/airmang/ai-privacy-mask
 uv tool upgrade ai-privacy-mask   # 업데이트 시
 ```
 
-내장 CLI 런처로 바로 실행할 때는 Claude Code(`2.1.348` 이상) 또는 Codex CLI가 필요하며, 다른 에이전트에 연동하는 방법은 아래 [RPP](#rpp) 섹션과 [rpp/README.md](rpp/README.md)를 참고하세요.
+내장 CLI 런처로 바로 실행할 때는 Claude Code(`2.1.348` 이상) 또는 Codex CLI(`0.177.3` 이상)가 필요하며, 다른 에이전트에 연동하는 방법은 아래 [RPP](#rpp) 섹션과 [rpp/README.md](rpp/README.md)를 참고하세요.
 
 ## 사용법
 
@@ -36,10 +36,10 @@ ai-privacy-mask ./상담자료 --roster 명단.csv    # 명단(csv, xlsx) 제공
 
 `--` 뒤에 에이전트 옵션을 그대로 넘길 수 있고, 전체 옵션은 `ai-privacy-mask --help`로 확인합니다.
 
-- `.hwpx`, `.xlsx`, `.pptx`, `.txt`, `.md`, `.csv`, `.json`을 지원합니다. 이미지와 PDF는 작업 사본에서 제외됩니다.
+- `.hwpx`, `.xlsx`, `.pptx`, `.docx`, `.txt`, `.md`, `.csv`, `.json`을 지원합니다. 이미지와 PDF는 작업 사본에서 제외됩니다.
 - 대화 중 누락된 값은 `가려: 김하늘`, 잘못 마스킹된 단어는 `풀어: 하늘`을 입력해 바로 조정할 수 있습니다. (Claude Code에서는 뒤늦게 추가한 이름도 다음 요청부터 이전 대화 맥락까지 소급 마스킹됩니다.)
 - 이전 대화를 이어서 열 때도 `claude --resume` 대신 `ai-privacy-mask <폴더> -- --continue`로 실행해야 마스킹이 유지됩니다.
-- Codex 모드에서는 마스킹된 프롬프트를 먼저 확인하고 `ㅇ`을 입력해야 전송됩니다.
+- Codex 모드에서는 마스킹된 프롬프트를 바로 전송하고, 전송한 내용을 화면에 보여 줍니다. API 키 로그인에서는 첫 프롬프트에서 한 번 `ㅇ` 입력을 요구할 수 있습니다.
 - 치환 매핑과 작업 사본은 `~/.aegis`(`--home`으로 변경 가능)에 평문으로 남습니다. 작업 후 필요하면 직접 삭제하세요.
 - 테스트용 샘플 파일은 [example/](example)에 있습니다.
 
@@ -47,7 +47,8 @@ ai-privacy-mask ./상담자료 --roster 명단.csv    # 명단(csv, xlsx) 제공
 
 - 한국어 학교 문서 기준으로 학습·평가했고, 다른 도메인 정확도는 아직 확인하지 않았습니다.
 - `0.1.4` 기준 macOS의 실제 Claude Code 환경에서 대화형·비대화형 실행 검증을 마쳤습니다(API 요청 41건 유출 없음, 결과 파일 복원 확인).
-- Windows와 macOS에서 `0.1.4` 대화형 실행을 확인했고, Codex 연동은 미검증입니다. `0.1.5`부터는 세 운영체제의 자동 시험만 거쳤습니다.
+- Windows와 macOS에서 `0.1.4` 대화형 실행을 확인했습니다. Claude Code는 `0.1.5`부터 세 운영체제의 자동 시험만 거쳤습니다.
+- `0.1.9`는 macOS의 실제 Codex(ChatGPT 로그인)에서 대화형·비대화형 실행을 확인했습니다. Windows의 Codex는 미검증입니다.
 - 상세 미탐률과 잠재적 유출 경로는 [docs/막지-못하는-것.md](docs/막지-못하는-것.md), 버전별 변경 사항은 [CHANGELOG.md](CHANGELOG.md)를 참고하세요.
 
 ## RPP
@@ -59,7 +60,7 @@ ai-privacy-mask ./상담자료 --roster 명단.csv    # 명단(csv, xlsx) 제공
 
 ## 이슈 및 PR
 
-버그 리포트, 오탐·미탐 사례, Codex 실행 검증이나 타 도메인·에이전트 지원은 [Issues](https://github.com/airmang/ai-privacy-mask/issues)와 PR로 받습니다. 이슈 작성 시 실제 개인정보는 올리지 마세요. 개인정보가 새는 길을 찾으셨다면 이슈 대신 [SECURITY.md](SECURITY.md)대로 알려 주세요.
+버그 리포트, 오탐·미탐 사례, Windows의 Codex 실행 검증이나 타 도메인·에이전트 지원은 [Issues](https://github.com/airmang/ai-privacy-mask/issues)와 PR로 받습니다. 이슈 작성 시 실제 개인정보는 올리지 마세요. 개인정보가 새는 길을 찾으셨다면 이슈 대신 [SECURITY.md](SECURITY.md)대로 알려 주세요.
 
 ## 라이선스
 

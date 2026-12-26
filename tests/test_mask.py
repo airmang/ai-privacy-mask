@@ -1,7 +1,6 @@
 """깔린 ai-privacy-mask 명령을 가짜 claude와 함께 끝까지 돌린다. 이름과 번호는 모두 지어낸 것이다."""
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys

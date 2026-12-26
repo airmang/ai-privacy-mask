@@ -389,7 +389,7 @@ def file_tests(call, scope, guard, masked, room, test):
             continue
         if ext == ".hwpx":
             try:
-                import hwpx
+                import hwpx  # noqa: F401 - 있는지만 본다
             except ImportError:
                 print("건너뜀  .hwpx (python-hwpx 없음)")
                 continue

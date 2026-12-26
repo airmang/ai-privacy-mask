@@ -2,6 +2,7 @@
 
 뒤에 wake를 붙이면 Claude Code가 막은 말의 가린 글을 받아 온다. 글이 있으면 2로 끝나 Claude Code가 그 글로 새 차례를 연다(asyncRewake).
 """
+
 import json
 import os
 import sys
@@ -13,7 +14,11 @@ try:
     body = sys.stdin.buffer.read()
     if wake:
         body = json.dumps({**json.loads(body), "hook_event_name": "Wake"}).encode()
-    ask = Request(os.environ["AEGIS_URL"], body, {"Authorization": "Bearer " + os.environ["AEGIS_TOKEN"], "Content-Type": "application/json"})
+    ask = Request(
+        os.environ["AEGIS_URL"],
+        body,
+        {"Authorization": "Bearer " + os.environ["AEGIS_TOKEN"], "Content-Type": "application/json"},
+    )
     answer = build_opener(ProxyHandler({})).open(ask, timeout=float(sys.argv[1])).read()
     if not wake:
         sys.stdout.buffer.write(answer)

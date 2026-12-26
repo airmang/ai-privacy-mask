@@ -11,7 +11,7 @@ This is a test release and it misses names: about 7.5% in our synthetic Korean s
 ```
 uv tool install git+https://github.com/airmang/ai-privacy-mask
 ai-privacy-mask <folder>                # Claude Code
-ai-privacy-mask <folder> --app codex    # Codex (not tested yet with this package)
+ai-privacy-mask <folder> --app codex    # Codex (tested on macOS)
 ```
 
 The table linking tags to real values is stored unencrypted in `~/.aegis`. Delete it when you are done.
