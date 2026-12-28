@@ -18,6 +18,8 @@ Apache-2.0([LICENSE](ai_privacy_mask/names/LICENSE)). [Timu-code/hahoe-ko-pii-ne
 
 `nouns.txt.gz`(보통 명사 목록)는 [은전한닢 mecab-ko-dic 2.1.1](https://bitbucket.org/eunjeon/mecab-ko-dic/downloads/)(Yongwoon Lee, Yungho Yu, Apache-2.0)의 일반 명사와 부사에서 한글 2~4자 낱말만 뽑아 고쳐 담은 것입니다.
 
+`figures.txt.gz`(역사 인물 이름 목록)는 [위키데이터](https://www.wikidata.org/)의 구조화 자료([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/deed.ko))에서 이름만 뽑은 것입니다.
+
 ## 이름 찾기 시험 (`benchmark`)
 
 지어낸 학교 글과 채점 도구이고 Apache-2.0([LICENSE](rpp/LICENSE))입니다. 글은 AI가 지었습니다.

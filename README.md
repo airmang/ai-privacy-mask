@@ -17,7 +17,13 @@ AI 에이전트에 작업 폴더를 넘기기 전에 개인정보를 로컬에�
 
 ## 설치
 
-[uv](https://docs.astral.sh/uv/getting-started/installation/)로 설치합니다.
+쓰시는 Claude Code나 Codex에 이렇게 말하면 설치하고 지어낸 자료로 확인까지 합니다.
+
+```text
+https://github.com/airmang/ai-privacy-mask/blob/main/INSTALL.md 읽고 설치해 줘
+```
+
+직접 설치하려면 [uv](https://docs.astral.sh/uv/getting-started/installation/)를 씁니다.
 
 ```bash
 uv tool install git+https://github.com/airmang/ai-privacy-mask
