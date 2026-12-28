@@ -27,10 +27,11 @@ _PROBE = (
 
 @lru_cache(1)
 def _model():
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"  # 켜지는 순간의 사용 기록까지 막는다. 부르기 전에 적어야 한다
     import onnxruntime
     from tokenizers import Tokenizer
 
-    onnxruntime.disable_telemetry_events()  # 윈도에서는 사용 기록을 윈도의 진단 기록에 남긴다
+    onnxruntime.disable_telemetry_events()
     tokenizer = Tokenizer.from_file(str(HERE / "tokenizer.json"))
     tokenizer.no_truncation()
     options = onnxruntime.SessionOptions()

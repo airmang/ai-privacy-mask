@@ -193,6 +193,8 @@ class Guard:
             self.opened.remove(scope)
             self.books.pop(scope, None)
             return {}
+        if method in ("mask", "teach"):
+            p = {**p, **{key: [privacy.compose(word) for word in p[key]] for key in ("hide", "free") if key in p}}
         if method == "teach":
             return self.teach(scope, p)
         if method == "scan":
@@ -244,10 +246,7 @@ class Guard:
         if method == "check":
             return self.check(scope, p)
         if method == "mask":
-            out = self.mask(
-                scope,
-                {**p, **{key: [privacy.compose(word) for word in p[key]] for key in ("hide", "free") if key in p}},
-            )
+            out = self.mask(scope, p)
         else:
             out = self.restore(scope, p)
         # 바뀐 것이 없는 글은 받은 그대로 돌려준다. 풀어 적힌 한글이 든 주소를 모아 적으면 다른 주소가 된다
