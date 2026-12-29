@@ -466,6 +466,8 @@ class Book:
                             len(p["real"]) == 1
                         ):  # 성만 적은 말은 '노 선생님'처럼 부르는 자리에서만 본다. '노아람'이나 '노트북'의 앞 글자가 아니다
                             before, after = "(?<![가-힣])", f"(?={CALLED.pattern})"
+                            places = {"cell": CELL, "called": ("(?<![가-힣])", f"(?={NICKED})")}
+                            spots += [places[mark] for mark in p.get("also", [])]
                         elif (
                             p.get("given") or len(p["real"]) == 2
                         ):  # 짧은 이름은 다른 낱말 속에 있을 수 있어 앞뒤를 본다
@@ -713,6 +715,8 @@ class Book:
 
     def single(self, name: str, person: dict, mark: str) -> None:
         """'김솔'의 '솔'. 다른 글에서는 이름인지 알 수 없어 mark가 cell이면 칸에 홀로 적힌 것, called면 '솔이가'처럼 부른 것만 가린다."""
+        if self._is_surname(name):  # '윤 선생님'과 '김윤'이 함께 있다. 누구인지는 몰라도 '윤이가'를 내보내지 않는다
+            return self._also(name, mark)
         fake = self._given(name, person)
         old = self._real.get(name, {})
         # 앞의 자료에서는 다른 한 사람의 것이었다. 이미 보낸 표시는 그대로 되돌아온다
@@ -724,6 +728,12 @@ class Book:
         if pair := self._real.get(name):
             pair.update({k: True for k in ("cell", "called") if k == mark or old.get(k)})
             self._found = None
+
+    def _also(self, name: str, mark: str) -> None:
+        """이미 가린 성과 글자가 같은 이름. 새 표시를 주지 않고, 그 성의 표시로 mark의 자리까지 가린다."""
+        pair = self._real[name]
+        if mark not in pair.get("also", []):
+            pair["also"], self._found = [*pair.get("also", []), mark], None
 
     def nearby(self, name: str, near: list, kind: str, person: dict | None = None) -> None:
         """한 글자 이름을 그 자리(_spot)에서만 가린다. person은 온전한 이름의 짝. 모르면 앞에서 받은 사람으로 본다."""
@@ -789,7 +799,7 @@ class Book:
             p for p in self.pairs if names and p["kind"] in PERSON and not p.get("given") and p["real"] not in self.keep
         ]:
             called, near = nicked(names, p["real"])
-            if called and not self._is_surname(p["real"][-1]):
+            if called:
                 self.single(p["real"][-1], p, "called")
             if near:
                 self.nearby(p["real"][-1], near, p["kind"], p)
@@ -1182,12 +1192,12 @@ def _person_somewhere(names, word: str) -> bool:
 def nicked(names, name: str) -> tuple[bool, list[tuple[str, str]]]:
     """이름이 한 글자인 '김솔'을 '솔이가'로 부른 곳이 있는지와, 이름만 홀로 적은 자리들. '길이가'와 '풀이는'도 같은 꼴이라 모델이 그 자리를 이름 같다고 볼 때만이다."""
     given = name[_surname(name) or len(name) :]
-    if not re.fullmatch("[가-힣]", given) or given == "이":
+    if not re.fullmatch("[가-힣]", given):
         return False, []
     called = any(
         names.chances[at] >= SURE and NICK.match(names.text, at + 1) for at in names.word_starts.get(given + "이", ())
     )
-    return called, nearby(names, given, called)
+    return called, nearby(names, given, called) if given != "이" else []  # 홀로 선 '이'는 거의 모두 다른 말이다
 
 
 def _alone(text: str, name: str) -> list[int]:

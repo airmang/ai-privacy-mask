@@ -10,7 +10,9 @@ import io
 import json
 import re
 from bisect import bisect_left
+from contextlib import suppress
 from copy import deepcopy
+from datetime import date
 from itertools import zip_longest
 from pathlib import Path
 
@@ -186,8 +188,12 @@ def read(path: str) -> dict:
         cell = lambda at: row[at] if at is not None and at < len(row) and row[at] not in (None, "") else None
         whole = lambda v: str(int(v)) if isinstance(v, float) and v.is_integer() else str(v).strip()
         person = {"name": joined}
-        if cell(number) is not None and re.fullmatch(r"[A-Za-z]?\d{4,12}", whole(cell(number))):
-            person["number"] = whole(cell(number))
+        code = whole(cell(number))
+        if re.fullmatch(r"\d{4}-\d\d-\d\d", code):  # 날짜 서식이 걸린 학번 칸. 엑셀이 적어 둔 수로 되돌린다
+            with suppress(ValueError):
+                code = str((date.fromisoformat(code) - date(1899, 12, 30)).days)
+        if re.fullmatch(r"[A-Za-z]?\d{4,12}", code):
+            person["number"] = code
         if cell(order) is not None and re.fullmatch(r"\d{1,3}", whole(cell(order))):
             person["no"] = int(whole(cell(order)))
         # 번호가 다른 같은 이름은 다른 학생이다
