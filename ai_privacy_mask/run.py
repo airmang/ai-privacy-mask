@@ -350,7 +350,7 @@ def main():
     parser = argparse.ArgumentParser(description="이름을 가린 채 Claude Code나 Codex로 일합니다.")
     parser.add_argument("folder", type=Path)
     parser.add_argument("--app", choices=APPS, default="claude")
-    parser.add_argument("--roster", type=Path, help="학생 명단(csv, xlsx). 넣으면 놓치는 이름이 줄어듭니다")
+    parser.add_argument("--roster", type=Path, help="학생 명단(csv, xlsx, xls, cell). 넣으면 놓치는 이름이 줄어듭니다")
     parser.add_argument("--home", type=Path, default=Path.home() / ".aegis", help="이름표와 가린 사본을 두는 곳")
     parser.add_argument(
         "--guard", type=shlex.split, default=GUARD, help="다른 RPP 가리개를 쓸 때 그 명령(--home은 붙여 준다)"

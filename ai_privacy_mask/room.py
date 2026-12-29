@@ -20,6 +20,9 @@ import tempfile
 import threading
 import time
 from unicodedata import normalize
+import zipfile
+
+import pdf
 
 HERE = Path(__file__).resolve().parent
 BESIDE = HERE / "guard.py"  # 따로 까는 묶음(aegis/package)에서는 바로 옆에 있다
@@ -31,6 +34,7 @@ except PackageNotFoundError:  # 따로 깔지 않고 저장소에서 바로 돌�
 RESULTS = "AI 결과"
 PICTURES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".pdf"}
 CODE = {".py", ".js", ".mjs", ".ts", ".sh", ".ps1", ".bat", ".pyc"}  # AI가 일하며 짠 것은 결과가 아니다
+OLD = {".xls", ".cell"}  # 가린 .xlsx 사본으로 놓는 것
 YES = {"ㅇ", "응", "네", "예", "ㅇㅇ", "보내", "보내기", "y", "yes"}
 # 파일을 못 다루는 가리개에도 글로 넘길 수 있는 것. json은 숫자로 적힌 학번을 표시로 바꾸면 깨져서 뺀다
 TEXT = {".txt", ".md", ".csv"}
@@ -75,6 +79,8 @@ GUIDE = """이 폴더의 자료는 개인정보를 가린 사본이다. {marks} 
 명령에서는 이 폴더의 파일을 상대 경로로 부른다. 결과 파일은 이 폴더에 저장한다. 차례가 끝나면 저절로 선생님 폴더로 옮겨진다. 폴더 밖의 파일은 읽지 않는다.
 선생님이 원래 폴더나 그 안의 파일을 말하면 이 폴더의 같은 이름 사본을 뜻한다. 직접 열라고 해도 사본을 열어 답한다. 자료는 같고 이름만 가려져 있다.
 'AI 결과' 폴더에는 지난번까지 만든 결과가 있다. 지난 결과를 이어서 고칠 때는 그 폴더의 파일을 고친다.
+PDF는 글과 표만 옮긴 '이름.pdf.md'로 있다. 그림과 원래 모양은 없다. "## 3쪽"은 원본의 쪽이다.
+선생님의 옛 엑셀(.xls)과 한셀(.cell)은 이름이 같은 .xlsx로 바꿔 두었다. 결과도 .xlsx로 만든다.
 .hwpx, .xlsx, .pptx, .docx는 파이썬(python-hwpx, openpyxl, python-pptx, python-docx)으로 읽고 쓸 수 있다."""
 
 
@@ -151,6 +157,30 @@ def shows_picture(path):
         return False
     with path.open("rb") as file:
         return file.read(12).startswith((b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"RIFF", b"BM", b"%PDF"))
+
+
+def as_xlsx(path, room):
+    """옛 엑셀과 한셀이면 임시 자리에 .xlsx로 바꿔 놓는다. 한셀이 저장한 .xlsx도 서식이 달라 고쳐 놓는다. 그 밖에는 받은 자리를 그대로 돌려준다."""
+    if (kind := path.suffix.lower()) not in OLD | {".xlsx"}:
+        return path
+    if kind == ".xlsx":
+        try:
+            with zipfile.ZipFile(path) as file:
+                if b"AlternateContent" not in file.read("xl/styles.xml"):
+                    return path
+        except (KeyError, zipfile.BadZipFile):
+            return path  # 읽을 수 있는지는 가리개가 본다
+    if (engine := str(Path(GUARD[1]).parent)) not in sys.path:
+        sys.path.append(engine)
+    import unpack  # 켜는 데 1~2초가 들어 이런 파일이 있을 때만 부른다
+
+    made = Path(room) / hashlib.sha256(str(path).encode()).hexdigest()[:16] / (path.stem + ".xlsx")
+    made.parent.mkdir()
+    try:
+        made.write_bytes(unpack.modern(path, ".xlsx"))
+    except Exception as error:  # noqa: BLE001 - 망가진 파일이 어떤 오류를 낼지 모른다. 하나 때문에 폴더를 못 열지 않게 한다
+        raise Fault("읽지 못했습니다.") from error
+    return made
 
 
 def plain(text):
@@ -534,6 +564,8 @@ class Room:
     def bring(self):
         """폴더의 자료를 가린 사본으로 놓는다. 지난 'AI 결과'도 보통 자료처럼 놓는다. (새로 놓은 수, 못 놓은 파일)을 돌려준다."""
         self.collect()
+        for left in self.base.glob("tmp*"):  # 강제로 꺼지면 바꾸다 만 원본의 사본이 남는다
+            shutil.rmtree(left, ignore_errors=True)
         if any(self.state.get(key, "") != value for key, value in self.by.items()):
             self.state = {**self.state, **self.by, "in": {}}
         found, skipped = {}, []
@@ -541,7 +573,14 @@ class Room:
             rel = path.relative_to(self.folder)
             if not path.is_file() or path.is_symlink() or any(p.startswith((".", "~$")) for p in rel.parts):
                 continue
-            if path.suffix.lower() in self.formats:
+            kind = path.suffix.lower()
+            if (
+                kind in self.formats
+                or kind in OLD
+                and ".xlsx" in self.formats
+                or kind == ".pdf"
+                and rel.parts[0] != RESULTS
+            ):
                 found[str(rel)] = digest(path)
             elif rel.parts[0] != RESULTS:
                 skipped.append(str(rel))
@@ -560,11 +599,19 @@ class Room:
                 self.drop(rel)
         fresh = [Path(rel) for rel in found if rel not in self.state["in"]]
         with tempfile.TemporaryDirectory(dir=self.base) as room:
-            placed = self.copies([(rel, self.folder / rel) for rel in fresh], room)
+            ready = []
+            for rel in fresh:
+                try:
+                    ready.append((rel, self.readable(rel, room)))
+                except Fault:
+                    pass  # 놓이지 않은 것은 아래에서 알린다
+            placed = self.copies(ready, room)
             masked = self.folders(placed, marked=False)
             for rel, item in placed.items():
                 if item.get("unread"):
                     self.tell("글만 가렸고, 살필 수 없는 그림 따위는 AI에게 보여 주지 않습니다", str(rel))
+                if rel.suffix.lower() == ".xls":
+                    self.tell("옛 엑셀이라 칸의 값만 옮겼고, 그림과 차트, 글상자는 빠졌을 수 있습니다", str(rel))
                 target = self.work.joinpath(*(masked[part] for part in rel.parent.parts), item["name"])
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target = vacant(target)
@@ -583,8 +630,40 @@ class Room:
         self.reapply()  # 나중에 읽은 자료에서 안 이름이 먼저 놓은 사본에 남았을 수 있다
         self.save()
         return len([rel for rel in fresh if str(rel) in self.state["in"]]), skipped + [
-            rel for rel in found if rel not in self.state["in"]
+            rel + (" (엑셀이나 한셀에서 xlsx로 저장해 넣어 주세요)" if Path(rel).suffix.lower() in OLD else "")
+            for rel in found
+            if rel not in self.state["in"]
         ]
+
+    def preview(self, text):
+        """가리면 어떻게 되는지만 본다. 이름표에는 적지 않는다."""
+        out = self.guard.call("mask", {"scope": self.scope, "texts": {"0": text}, "draft": True})
+        self.guard.call("discard", {"scope": self.scope, "draft": out["draft"]})
+        return out["texts"]["0"]
+
+    def readable(self, rel, room):
+        """가리개에 넘길 파일. 옛 엑셀과 한셀은 xlsx로, PDF는 글로 옮긴 것을 넘긴다."""
+        path = self.folder / rel
+        if path.suffix.lower() != ".pdf":
+            return as_xlsx(path, room)
+        try:
+            text, blank, poor, pages = pdf.read(path, self.preview if "review" in self.features else None)
+        except Gone:
+            raise
+        except Exception as error:  # 암호가 걸렸거나 깨진 것. 읽는 부품이 내는 오류의 꼴이 저마다 다르다
+            raise Fault("읽지 못하는 PDF입니다.") from error
+        if len(blank) == pages:
+            self.tell("글자가 없는(스캔한) PDF라 읽지 못했습니다", str(rel))
+            raise Fault("글자가 없는 PDF입니다.")
+        for head, numbers in (
+            ("PDF에서 그림뿐이거나 글꼴이 깨진 쪽은 읽지 못했습니다", blank),
+            ("PDF에서 읽지 못한 글자는 □로 적었습니다", poor),
+        ):
+            if numbers:
+                self.tell(head, f"{rel} ({', '.join(map(str, numbers))}쪽)")
+        made = Path(tempfile.mkdtemp(dir=room)) / (path.name + ".md")
+        made.write_text(text, encoding="utf-8")
+        return made
 
     def collect(self):
         """AI가 만들거나 고친 파일을 진짜 값으로 되돌려 원래 폴더의 'AI 결과'에 둔다. 원본은 건드리지 않는다."""
@@ -884,7 +963,7 @@ class Room:
             )
         if event.get("attachments"):
             return stop(
-                "그림과 PDF는 가릴 수 없어 보내지 않았습니다. 글로 옮기거나 한글·엑셀 파일로 폴더에 넣어 주세요."
+                "붙여 넣은 그림과 PDF는 가릴 수 없어 보내지 않았습니다. PDF는 맡긴 폴더에 넣고 이 도구로 다시 열어 주세요."
             )
 
         def closed(masked):
@@ -976,7 +1055,7 @@ class Room:
             return {
                 "own": {
                     "permissionDecision": "deny",
-                    "permissionDecisionReason": "그림과 PDF에는 가리지 못한 이름이나 얼굴이 있을 수 있어 열지 않습니다. 글과 표만 보고 일하세요. 문서 안의 그림은 그대로 두면 됩니다.",
+                    "permissionDecisionReason": "그림과 PDF에는 가리지 못한 이름이나 얼굴이 있을 수 있어 열지 않습니다. 글과 표만 보고 일하세요. 선생님의 PDF는 글로 옮긴 '이름.pdf.md'가 있습니다. 문서 안의 그림은 그대로 두면 됩니다.",
                 }
             }
         if (

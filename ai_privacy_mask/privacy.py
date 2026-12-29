@@ -32,12 +32,12 @@ from uuid import uuid4
 
 from hwpx import HwpxDocument
 from hwpx_automation.office.compliance.pii import detect_pii
-from openpyxl import load_workbook
 from openpyxl.styles.numbers import is_date_format
 from openpyxl.utils.datetime import to_excel
 from pptx import Presentation
 
 import cells as xlsx
+from cells import load_workbook
 import local
 import ner
 from edit import EditError, _nodes, _replace, _wrapper, _wrappers
@@ -106,6 +106,19 @@ PASSWORD_LABEL = re.compile(rf"(/\s?)?(?:{PASSWORD})(?:\s?\([^()\n]*\))?[\"'*]*+
 # 그 값. '없음'처럼 영문도 숫자도 없는 말과 바꾸는 곳의 주소는 값이 아니다
 SECRET = re.compile(r"(?!https?://)(?=.*[a-z\d]).{4}", re.I | re.S)
 QUOTED = {'"': '"', "'": "'", "“": "”", "‘": "’", "`": "`"}
+# 여권, 운전면허, 차량 번호의 흔한 꼴. 꼴만으로는 물건의 번호와 가를 수 없어 글에서 이름표 바로 곁에 적힌 것만
+# 가린다. 표의 열로는 읽지 않는다. 비밀번호 열의 칸에 적힌 '차량번호 뒷4자리'가 새 열의 머리글로 읽혀 그 아래
+# 비밀번호가 나갔다. 차량 번호에는 정해진 글자만 쓴다('12대 3000'은 아니다)
+OWNED = {
+    "여권": r"(?:[A-Z]{1,2}(?=(?:[A-Z]?\d){6})[A-Z\d]{6,8}|\d{9})",
+    "면허": r"\d\d(?:[ -]{0,3}\d\d)?[ -]{0,3}\d{6}[ -]{0,3}\d\d",
+    "차량": r"\d{2,3}[ -]{0,3}[가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주아바사자하허호배][ -]{0,3}\d{4}",
+}
+# 뒤에 값이 더 이어지면 주민번호나 비밀번호의 앞부분일 수 있어 보지 않는다. 앞만 가리면 나머지가 나간다
+_ENDED = r"(?![A-Z\d!@#$%^&*_+=~–—-])"
+# 이름표와 값의 사이. '운전면허(1종 보통)', '여권 No.'
+_SIDE = r"(?:증?\s?번호)?(?:\s?\([^()\n]{0,12}\))?\s?(?:은|는|[:：])?\s?(?:No\.?\s?)?"
+_NEXT = r"\s?[,/·]\s?"  # 한 이름표에 여럿을 이어 적은 사이
 HEADS = {
     # '메일 비밀번호'는 메일이 아니라서 맨 앞에 둔다
     "비밀번호": re.compile(rf"(?:{PASSWORD})(?:\(.*\))?[:：*]*$", re.I),
@@ -173,6 +186,17 @@ PATTERNS = [
         ),
     ),
     ("번호", re.compile(r"(?<!\d)(?P<v>\d{1,2}반\s*\d{1,2}번)(?!째|\s*문)")),
+    # 붙여 적은 계좌. 띄어 적은 것은 금액과 가를 수 없어 보지 않는다
+    (
+        "계좌",
+        re.compile(
+            rf"(?:계좌|통장|은행|뱅크|농협|수협|신협|금고)[^\d\n]{{0,12}}(?P<v>\d{{10,14}}(?:{_NEXT}\d{{10,14}})*)(?![\d-]|[원명개건]|\s원)"
+        ),
+    ),
+    *(
+        ("번호", re.compile(rf"{name}{_SIDE}(?P<v>{shape}{_ENDED}(?:{_NEXT}{shape}{_ENDED})*)", re.I))
+        for name, shape in OWNED.items()
+    ),
     (
         "생년월일",
         re.compile(
@@ -339,6 +363,9 @@ SUFFIXED = "이(?=(?:가|는|를|와|랑|도|의|한테|에게|네|만|야)[의�
 _NICK = rf"이(?:(?:가|는|를|와|도|의|한테|에게|만{{}})[의은는도만]?(?![가-힣])| ?(?:엄마|아빠|{FAMILY}))"
 # 뒤의 것은 그렇게 부른 사람이 있는 일에서 가릴 자리
 NICK, NICKED = re.compile(_NICK.format("")), _NICK.format("|랑|네|라고")
+CALLING = re.compile(r"(?:[아야]|한테|에게)(?![가-힣])")
+# 한 글자 이름이 홀로 서거나 '솔이', '솔아', '솔은'으로 끝난 낱말. '별은', '봄이'와 글자가 같아 모델이 본 그 자리만 쓴다
+ALONE = re.compile(r"(?:이?(?:가|는|를|와|도|의|만|한테|에게|라고)?[의은는도만]?|은|을|과|아|야|이야)(?![가-힣])")
 
 
 NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][-+]?\d+)?")
@@ -383,9 +410,15 @@ class Book:
         return book
 
     def _make(self) -> None:
-        self._real = {p["real"]: p for p in self.pairs if not p.get("literal")}
+        # 자리로만 아는 한 글자 이름은 따로 둔다. 같은 글자가 '한 선생님'의 성일 수도 있다
+        self._real = {
+            p["real"]: p
+            for p in self.pairs
+            if not p.get("literal") and (not p.get("near") or p.get("cell") or p.get("called") or p.get("explicit"))
+        }
         # 가려 보낸 뒤 교사가 이 일에서 풀어 준 이름(가린 말). 짝은 남겨 이미 쓴 표시를 되돌리고, 새로 가리지만 않는다.
         # 이름만 부른 말은 같은 이름의 다른 사람이 없을 때 함께 푼다
+        others = set()
         if opened := {p["fake"] for real, p in self._real.items() if real in self.keep}:
             others = {
                 p["real"][_surname(p["real"]) :]
@@ -398,6 +431,11 @@ class Book:
                 if real not in self.keep
                 and not (p.get("given") and p["fake"].replace("이름", "", 1) in opened and real not in others)
             }
+        self._near = {}
+        for p in self.pairs:
+            mine = p.get("given") and p["fake"].replace("이름", "", 1) in opened and p["real"] not in others
+            if p.get("near") and p["real"] not in self.keep and not mine:
+                self._near.setdefault(p["real"], {}).update((tuple(spot), p) for spot in p["near"])
         self._fake = {p["fake"]: p for p in self.pairs}
         self._count = Counter("생년" if p.get("year") else p["kind"] for p in self.pairs)
         self._found = self._amounts = None
@@ -654,26 +692,80 @@ class Book:
             self._make()
         return text
 
-    def single(self, name: str, person: dict, mark: str) -> None:
-        """'김솔'의 '솔'. 다른 글에서는 이름인지 알 수 없어 mark가 cell이면 칸에 홀로 적힌 것, called면 '솔이가'처럼 부른 것만 가린다."""
+    def _is_surname(self, name: str) -> bool:
+        """'한 선생님'처럼 이미 가린 성인지. 그런 일에서는 '한아'를 가리지 않는다. 같은 글자를 이름으로도 두면 가린 성이 드러날 수 있다."""
+        one = self._real.get(name)
+        known = one and (one.get("cell") or one.get("called") or one.get("explicit"))
+        return bool(one and not known and (one.get("given") or one["kind"] == "교사"))  # '솔 어머니'의 '솔'은 이름이다
+
+    def _given(self, name: str, person: dict) -> str:
+        """'김솔'의 '솔'에 줄 표시. '김솔'과 '한솔'의 '솔'은 누구의 것인지 모르므로 비워 따로 가리게 한다."""
         shared = any(
             p["kind"] in PERSON
             and not p.get("given")
+            and not p.get("near")
             and p is not person
             and p["real"] != name
-            and p["real"][_surname(p["real"]) :] == name
+            and p["real"][_surname(p["real"]) or 1 :] == name
             for p in self.pairs
         )
-        # '김솔'과 '한솔'의 '솔'은 누구의 것인지 모르므로 따로 가린다
-        fake = "" if shared else re.sub(r"^\[(\D+)(\d+)\]$", r"[\1이름\2]", person["fake"])
+        return "" if shared else re.sub(r"^\[(\D+)(\d+)\]$", r"[\1이름\2]", person["fake"])
+
+    def single(self, name: str, person: dict, mark: str) -> None:
+        """'김솔'의 '솔'. 다른 글에서는 이름인지 알 수 없어 mark가 cell이면 칸에 홀로 적힌 것, called면 '솔이가'처럼 부른 것만 가린다."""
+        fake = self._given(name, person)
         old = self._real.get(name, {})
         # 앞의 자료에서는 다른 한 사람의 것이었다. 이미 보낸 표시는 그대로 되돌아온다
         if old.get("given") and old["fake"] != fake:
             del self._real[name]
+        if name not in self._real and (mine := self._fake.get(fake, {})).get("near") and mine["real"] == name:
+            self._real[name] = mine
         self.add(name, "이름", person["kind"], given=fake)
         if pair := self._real.get(name):
             pair.update({k: True for k in ("cell", "called") if k == mark or old.get(k)})
             self._found = None
+
+    def nearby(self, name: str, near: list, kind: str, person: dict | None = None) -> None:
+        """한 글자 이름을 그 자리(_spot)에서만 가린다. person은 온전한 이름의 짝. 모르면 앞에서 받은 사람으로 본다."""
+        if self._is_surname(name):
+            return
+        one = self._real.get(name, {})
+        named = (one.get("cell") or one.get("called")) and not (person and one.get("given"))
+        fake = self._given(name, person) if person else ""
+        pair = self._fake.get(fake) or (one if named else None)
+        if not pair or pair["real"] != name:
+            pair = next(
+                (
+                    p
+                    for p in reversed(self.pairs)
+                    if p["real"] == name and p.get("near") and not (person and p.get("given"))
+                ),
+                None,
+            )
+        if not pair:
+            other, had = self._real.pop(name, None), len(self.pairs)
+            self.add(name, "이름", kind, given=fake, unsure=not person)
+            self._real.pop(name, None)
+            if other:
+                self._real[name] = other
+            if len(self.pairs) == had:  # 교사가 푼 말이다
+                return
+            pair = self.pairs[-1]
+        pair["near"] = [*map(list, dict.fromkeys(map(tuple, [*pair.get("near", []), *near])))]
+        self._near.setdefault(name, {}).update((tuple(spot), pair) for spot in near)
+
+    def _nears(self, text: str) -> list[tuple[int, dict]]:
+        """자리로만 아는 한 글자 이름이 이 글에 나온 자리와 그 짝. '남궁 별'의 '별'이나 '한 선생님'의 '한'처럼 이미 아는 말이면 그쪽을 따른다."""
+        found = [
+            (at, pair)
+            for name, spots in self._near.items()
+            for at in _alone(text, name)
+            if (pair := spots.get(_spot(text, at)))
+        ]
+        if found and (rule := self._mask()):
+            known = {at for m in rule.finditer(text) for at in range(*m.span())}
+            found = [one for one in found if one[0] not in known]
+        return found
 
     def link_given(self, names=None) -> None:
         """김민준이 있으면 '민준이'처럼 이름만 부른 곳도 같은 사람으로 잇는다. 이름이 겹치면 잇지 않고 따로 가린다.
@@ -694,15 +786,13 @@ class Book:
             if p["kind"] in PERSON and not p.get("given") and re.fullmatch(r"[가-힣]{3,4}", p["real"]) and n:
                 owners.setdefault(p["real"][n:], []).append(p)
         for p in [
-            p
-            for p in self.pairs
-            if names
-            and p["kind"] in PERSON
-            and not p.get("given")
-            and p["real"] not in self.keep
-            and nicked(names, p["real"])
+            p for p in self.pairs if names and p["kind"] in PERSON and not p.get("given") and p["real"] not in self.keep
         ]:
-            self.single(p["real"][-1], p, "called")
+            called, near = nicked(names, p["real"])
+            if called and not self._is_surname(p["real"][-1]):
+                self.single(p["real"][-1], p, "called")
+            if near:
+                self.nearby(p["real"][-1], near, p["kind"], p)
         for given, people in owners.items():
             if (
                 given
@@ -727,6 +817,11 @@ class Book:
     def learn(self, other: "Book", text: str, given: bool) -> None:
         """다른 대화의 이름표가 이미 아는 값이 이 글에 있으면 여기서도 가린다. 명단의 학번처럼 글만 보아서는 다시 찾지 못하는 것이 있다."""
         joined = lambda word: word.replace(" ", "").replace("\u00a0", "")
+        for name in other._near if given else ():
+            for spot, p in {
+                spot: p for at in _alone(text, name) if (p := other._near[name].get(spot := _spot(text, at)))
+            }.items():
+                self.nearby(name, [spot], p["kind"])
         bare = joined(text)
         if not any(joined(real) in bare for real, p in other._real.items() if bool(p.get("given")) == given):
             # 규칙은 적힌 값을 빈칸만 달리해 찾는다. 값이 글에 없으면 규칙도 만들지 않는다. 일이 쌓이면 이름표가 수백
@@ -742,16 +837,28 @@ class Book:
                     number=bool(p.get("number")),
                     explicit=bool(p.get("explicit")),
                 )
-                for mark in ("cell", "called"):
+                for mark in ("cell", "called") * (not self._is_surname(p["real"])):
                     if p.get(mark) and (mine := self._real.get(p["real"])) and not mine.get(mark):
                         mine[mark], self._found = True, None
 
     def spans(self, text: str) -> list[tuple[int, int]]:
         """mask가 바꾸는 자리. measure_privacy.py가 쓴다."""
         rule = self._mask()
-        return [m.span() for m in rule.finditer(text)] if rule else []
+        found = {m.span() for m in rule.finditer(text)} if rule else set()
+        return sorted(found | {(at, at + 1) for at, _ in self._nears(text)})
+
+    def _mask_nears(self, text: str, trace=None) -> str:
+        """앞뒤 글자를 보므로 다른 이름이 표시로 바뀌기 전에 먼저 바꾼다."""
+        for at, pair in sorted(self._nears(text), key=lambda one: -one[0]):
+            if trace:
+                edges, spans = trace
+                spans.append([edges[at], edges[at + 1], pair["real"]])
+                edges[at : at + 1] = [edges[at]] * len(pair["fake"])
+            text = text[:at] + pair["fake"] + text[at + 1 :]
+        return text
 
     def mask(self, text: str, trace=None) -> str:
+        source, text = text, self._mask_nears(text, trace)
         rule = self._mask()
         if not rule:
             return text
@@ -794,10 +901,11 @@ class Book:
         made = "".join(out) + rule.sub(put, rest)
         # 옆 글자가 표시로 바뀌면 그 옆의 짧은 말이 이제야 이름 꼴이 된다('하늘이 선생님'의 '이'). 다시 보아도 그대로일
         # 때까지 가려야 살피는 쪽과 답이 같다. 붙은 말까지 가려도 되돌리면 원래 글이다
-        return made if made == text or trace else self.mask(made)
+        return made if made == source or trace else self.mask(made)
 
     def mask_words(self, text: str, trace=None) -> str:
         """교사의 말을 바꾼다. '민준이 보호자'의 '이'는 이름에 붙은 말이라 뗀다. 남기면 AI가 '민준이가'로 읽는다."""
+        text = self._mask_nears(text, trace)
         for p in self._real.values():
             if p.get("given") and re.fullmatch(r"[가-힣]{2,}", p["real"]) and (ord(p["real"][-1]) - 0xAC00) % 28:
                 rule = re.compile(
@@ -827,8 +935,15 @@ class Book:
         # 빈칸이나 따옴표가 든 마크다운 링크까지, 되돌릴 때 자르는 대로
         shown = [link.strip("<>") for rules in (LINKS, SHOWN_LINKS) for link in _shown_links(text, rules)[1::2]]
         source = text
+
+        # 표의 칸마다 읽고 찾은 자리라 여기서도 칸마다 본다
+        def spot(m):
+            quoted = len(m[0]) > 1 and m[0][0] == m[0][-1] == '"'  # 따옴표로 싼 칸 속의 따옴표는 둘로 적혀 있다
+            made = self._mask_nears(_cell(m[0]))
+            return m[0] if made == _cell(m[0]) else '"' + made.replace('"', '""') + '"' if quoted else made
+
         text = cells.sub(lambda m: self.addressed(m[0]), text) if cells else self.addressed(text)
-        made = self.mask(text)
+        made = self.mask(cells.sub(spot, text) if cells else text)
         if made != source:
             self.links.update(
                 _mark(one)
@@ -927,6 +1042,7 @@ class Book:
                 len(real) == 1
                 and not pair.get("cell")
                 and not pair.get("called")
+                and not pair.get("near")
                 and (owner := self._fake.get(pair["fake"].replace("이름", "")))
                 and (josa or not CALLED.match(m.string, m.end()))
             ):
@@ -1063,13 +1179,46 @@ def _person_somewhere(names, word: str) -> bool:
     return names.people[word]
 
 
-def nicked(names, name: str) -> bool:
-    """이름이 한 글자인 '김솔'을 '솔이가'로 부른 곳이 있는지. '길이가'와 '풀이는'도 같은 꼴이라 모델이 그 자리를 이름 같다고 볼 때만이다."""
-    n = _surname(name)
-    return bool(n and len(name) - n == 1) and any(
-        names.chances[at] >= SURE and NICK.match(names.text, at + 1)
-        for at in names.word_starts.get(name[n:] + "이", ())
+def nicked(names, name: str) -> tuple[bool, list[tuple[str, str]]]:
+    """이름이 한 글자인 '김솔'을 '솔이가'로 부른 곳이 있는지와, 이름만 홀로 적은 자리들. '길이가'와 '풀이는'도 같은 꼴이라 모델이 그 자리를 이름 같다고 볼 때만이다."""
+    given = name[_surname(name) or len(name) :]
+    if not re.fullmatch("[가-힣]", given) or given == "이":
+        return False, []
+    called = any(
+        names.chances[at] >= SURE and NICK.match(names.text, at + 1) for at in names.word_starts.get(given + "이", ())
     )
+    return called, nearby(names, given, called)
+
+
+def _alone(text: str, name: str) -> list[int]:
+    """앞에 한글이 붙지 않은 그 글자의 자리들."""
+    return [m.start() for m in re.finditer(name, text) if not "가" <= text[m.start() - 1 : m.start()] <= "힣"]
+
+
+def _spot(text: str, at: int) -> tuple[str, str]:
+    """한 글자 이름이 적힌 자리를 앞뒤 서른 자로 적는다. 표의 칸은 " | "로 이어 읽으므로 줄과 칸의 끝을 넘지 않는다."""
+    head, tail = re.split(r"[|\r\n]", text[max(0, at - 30) : at])[-1], re.split(r"[|\r\n]", text[at + 1 : at + 31])[0]
+    return head if len(head) == 30 else head.lstrip(), tail if len(tail) == 30 else tail.rstrip()
+
+
+def nearby(names, name: str, called: bool = False) -> list[tuple[str, str]]:
+    """한 글자 이름이 홀로 선 낱말('솔은', '솔아', '1조 솔')로 나오고 모델이 뚜렷이 이름으로 본 자리들.
+    다음 말의 '별은 스스로 빛난다'까지 가리지 않게 앞뒤 글자를 함께 적고, 똑같은 자리가 여럿이면 절반 넘게 이름으로 볼 때만 적는다.
+    called면 '솔이가'처럼 부른 곳은 이미 가리므로 뺀다."""
+    text, spots = names.text, {}
+    if not any(names.chances[at] >= SURE for at in names.alone.get(name, ())):
+        return []
+    for at in _alone(text[: names.read], name):
+        nick = NICK.match(text, at + 1)
+        if (nick or ALONE.match(text, at + 1)) and not (called and re.match(NICKED, text[at + 1 : at + 9])):
+            spots.setdefault(_spot(text, at), []).append((names.chances[at], SURE if nick else SPACED_SURE))
+    return [
+        spot
+        for spot, seen in spots.items()
+        if any(spot)  # 칸이나 줄에 그 글자뿐이면 이름인지 준비물인지 다음에 가르지 못한다
+        and any(chance >= sure for chance, sure in seen)
+        and sum(chance > ner.BLIND for chance, _ in seen) * 2 > len(seen)
+    ]
 
 
 # ── 찾기 ─────────────────────────────────────────────────────────────────────
@@ -1649,6 +1798,8 @@ def _find_shapes(
                 if kind == "주소"
                 else value.split(",")
                 if kind == "학번"
+                else re.split(_NEXT, value)
+                if kind in ("계좌", "번호")
                 else [value]
             )
             for one in (
@@ -2609,6 +2760,26 @@ def _find_people(book: Book, names: ner.Names, whole: bool) -> None:
         book.add(p["real"], "이름", p["kind"])
 
 
+def _find_nicks(book: Book, names: ner.Names) -> None:
+    """온전한 이름을 모르는 한 글자 이름. '솔이가', '솔이 엄마', '솔아', '휘한테'로 부르고 모델이 아주 뚜렷이 볼 때만 받는다. '담이 결려서'와 '별은 빛난다'는 모델도 이름과 가르지 못한다."""
+    text, rule = names.text, book._mask()
+    for word, seen in names.alone.items():
+        # 숫자 뒤에도 붙는 '47명'의 '명'은 단위다. 여러 번 나온 '차이가' 가운데 한 곳만 이름 같게 보기도 한다
+        spots = {
+            names.place[at]: at
+            for at in reversed(seen)
+            if names.chances[at] >= TYPED_SURE
+            and (NICK.match(text, at + 1) or CALLING.match(text, at + 1))
+            and not (rule and rule.match(text, at))
+        }.values()
+        at = next((at for at in spots if names.mostly(word, at, SURE, f"{_NICK.format('')}|{CALLING.pattern}")), None)
+        new = at is not None and not re.search(r"\d" + word, text)
+        # 한 번 받은 뒤에는, 앞의 대화에서 받은 것도, '솔은'과 '1조 솔'까지 모델이 이름으로 본 자리를 함께 가린다
+        if (new or word in book._near) and (near := nearby(names, word)):
+            role = _whose(text[max(0, at - 10) : at], text[at + 1 : at + 11]) if new else ""
+            book.nearby(word, near, role)
+
+
 def _family(book: Book, surname: str, kind: str, text: str) -> dict | None:
     """'노 선생님'이 누구인지. 그 성을 가진 사람이 구실까지 맞는 한 사람뿐이고, 글에서 그 성으로 다른 구실의 사람을 부르지 않을 때만 안다."""
     same = [
@@ -3196,8 +3367,9 @@ def _zip_texts(data: bytes, change, parts: dict[str, bytes] = {}, final=False, s
     둘 다 문서를 여는 데는 쓰이지 않고, 한글과 오피스가 저장할 때 다시 만든다. parts는 이미 바꾼 본문이다."""
     out = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(out, "w") as target:
+        blank = {} if final else xlsx.emptied(source)  # AI에게 줄 사본에서만
         for info in source.infolist():
-            part = parts.get(info.filename) or source.read(info)
+            part = blank.get(info.filename) or parts.get(info.filename) or source.read(info)
             if PREVIEW.fullmatch(info.filename):
                 continue
             if EMBEDDED.search(info.filename):  # 차트는 안에 엑셀 파일을 품고 있다
@@ -3476,6 +3648,7 @@ def convert(
             )
         document.save(out)
     elif ext == ".xlsx":
+        data = xlsx.plain(data)  # AI가 짠 코드도 openpyxl로 연다
         # 시트 이름에는 대괄호를 쓸 수 없어 〔번호1〕로 적는다.
         titles = {
             t: new
@@ -3926,6 +4099,8 @@ def _discover(
         known.append(listed.apply(book, known_by, roster, whole, tables, old))
     for other in others:  # 다른 대화가 아는 짧은 이름. 학교 안 AI에 묻기 전에 배워야 그 글에도 가려져 간다
         book.learn(other, whole, True)
+    if not seen:
+        _find_nicks(book, names)
     # 명단이나 다른 대화에서 뒤늦게 얻은 이름도 사본을 만들기 전에 같은 순서로 찾는다.
     if seen or len(book.pairs) > had:
         _find_variants(book, everything)
@@ -3984,10 +4159,12 @@ def _send(
             while target.exists():  # AI가 고친 다른 문서가 이 이름을 쓰고 있다
                 stem, ext = parted(file["name"])
                 target, n = target.with_name(f"{stem} ({n}){ext}"), n + 1
-            _write(target, source.read_bytes())
+            _write(target, data := source.read_bytes())
             made.append(target)
             try:
                 content = extract(source)
+                if source.suffix.lower() == ".xlsx" and (read := xlsx.plain(data)) is not data:
+                    target.write_bytes(read)  # AI가 짠 코드도 openpyxl로 연다
             except Exception:
                 sent.append({"name": target.name, "text": "(글로 읽지 못해 원본 그대로 놓은 파일입니다.)"})
                 continue

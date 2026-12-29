@@ -33,27 +33,27 @@ def _key(value) -> str:
     return re.sub(r"\s", "", str(value if value is not None else ""))
 
 
+def _file(path: Path) -> tuple[bytes, str]:
+    """명단의 내용과 형식. 옛 엑셀과 한셀은 자료로 넣을 때와 똑같이 xlsx로 바꿔 읽는다."""
+    data, ext = path.read_bytes(), path.suffix.lower()
+    if ext in (".xls", ".cell"):
+        import unpack
+
+        return unpack.modern(path, ".xlsx"), ".xlsx"
+    return data, ext
+
+
 def _grids(path: Path) -> tuple[list[str], list[list[list]]]:
     import privacy
 
-    data, ext = path.read_bytes(), path.suffix.lower()
-    if data[:2] == b"PK" and ext in (".xls", ".xlsx"):  # 이름만 xls인 xlsx도 있다
+    data, ext = _file(path)
+    if ext == ".xlsx":
         # 합친 칸 밑에 남은 옛 값은 명단이 아니다
         return privacy.extract(Path("명단.xlsx"), data)[0], privacy.sheets(data)[1] + privacy._inner(data)[1]
-    if ext == ".xls":
-        import xlrd
-
-        try:
-            book = xlrd.open_workbook(file_contents=data)
-        except Exception as error:  # noqa: BLE001 - 암호가 걸렸거나 엑셀 파일이 아니다
-            raise EditError("엑셀 파일을 읽지 못했습니다. 엑셀에서 열어 xlsx로 저장해 넣어 주세요.") from error
-        return [sheet.name for sheet in book.sheets()], [
-            [sheet.row_values(r) for r in range(sheet.nrows)] for sheet in book.sheets()
-        ]
     if ext == ".hwp":
         return privacy.extract(Path("명단.hwpx"), _hwpx(data))
-    if ext not in (".xlsx", ".csv", ".hwpx"):
-        raise EditError("엑셀(xlsx, xls, csv)이나 한글(hwpx, hwp) 파일을 넣어 주세요.")
+    if ext not in (".csv", ".hwpx"):
+        raise EditError("엑셀(xlsx, xls, csv)이나 한셀(cell), 한글(hwpx, hwp) 파일을 넣어 주세요.")
     return privacy.extract(path, data)
 
 
@@ -66,11 +66,11 @@ def _hwpx(data: bytes) -> bytes:
 
 
 def _joined(path: Path) -> list[dict]:
-    """표마다 합쳐져 비어 보이는 칸이 어느 칸에 딸렸는지. 순서는 _grids와 같다. 합친 칸을 적지 않는 csv와 옛 xls는 비어 있다."""
-    data, ext = path.read_bytes(), path.suffix.lower()
-    if data[:2] == b"PK" and ext in (".xls", ".xlsx"):
+    """표마다 합쳐져 비어 보이는 칸이 어느 칸에 딸렸는지. 순서는 _grids와 같다. 합친 칸을 적지 않는 csv는 비어 있다."""
+    data, ext = _file(path)
+    if ext == ".xlsx":
         import privacy
-        from openpyxl import load_workbook
+        from cells import load_workbook
 
         book, saved, out = load_workbook(io.BytesIO(data)), load_workbook(io.BytesIO(data), data_only=True), []
         for sheet in book.worksheets:  # 표를 읽을 때 빈 줄과 빈 열을 줄이므로 자리도 똑같이 줄인다(privacy._grid)
@@ -319,7 +319,7 @@ def _sheet_rows(root, sheet, places, people, parts, workbook):
 def _fill_xlsx(data, people):
     import cells
     import sheets
-    from openpyxl import load_workbook
+    from cells import load_workbook
 
     # openpyxl로 다시 저장하면 도형과 단추가 빠질 수 있어 기존 엑셀 편집과 같이 시트의 줄만 바꾼다.
     parts, edits = cells._parts(data), {}
@@ -500,7 +500,7 @@ def apply(book, names, path: str, text: str, grids: list[list[list]] = (), old: 
     near = privacy.joined(listed, names, {*full, *short})
     spaced = {re.sub("[^가-힣]", "", m[1]) for rule in privacy.SPACED for m in rule.finditer(whole)}
     # '김솔세특'이나 '김 민 준', '솔이가'로만 나온 이름
-    for name in sorted(name for name in full if name in near or name in spaced or privacy.nicked(names, name)):
+    for name in sorted(name for name in full if name in near or name in spaced or any(privacy.nicked(names, name))):
         book.add(name, "이름")
     for m in re.finditer(
         rf"(?:{privacy.CELL[0]}|(?:성명|이름|학생)\s?[:：]\s?)([가-힣])[^\S\n]+([가-힣])(?= ?(?:[,\t|\"<>]|$))",
