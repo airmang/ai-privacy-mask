@@ -8,6 +8,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        extra: ["", "[photo]"]
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
@@ -16,7 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install . pytest
+      - run: pip install ".${{ matrix.extra }}" pytest
       - run: python -m pytest -q tests
       - run: python rpp/conformance/run.py -- python ai_privacy_mask/guard.py --home ./pairs-school
       - run: python spec/0.3/validate.py

@@ -30,6 +30,12 @@ uv tool install git+https://github.com/airmang/ai-privacy-mask
 uv tool upgrade ai-privacy-mask   # 업데이트 시
 ```
 
+사진 속 이름과 번호까지 가리려면 사진용으로 설치합니다. 받는 부품이 80MB쯤에서 150MB쯤으로 늘어납니다. 얼굴과 손글씨는 가리지 못합니다.
+
+```bash
+uv tool install --reinstall "ai-privacy-mask[photo] @ git+https://github.com/airmang/ai-privacy-mask"
+```
+
 내장 CLI 런처로 바로 실행할 때는 Claude Code(`2.1.348` 이상) 또는 Codex CLI(`0.177.3` 이상)가 필요하며, 다른 에이전트에 연동하는 방법은 아래 [RPP](#rpp) 섹션과 [rpp/README.md](rpp/README.md)를 참고하세요.
 
 ## 사용법
@@ -45,7 +51,8 @@ ai-privacy-mask ./상담자료 --roster 명단.csv    # 명단(csv, xlsx, xls, c
 - `.hwpx`, `.xlsx`, `.pptx`, `.docx`, `.txt`, `.md`, `.csv`, `.json`을 지원합니다.
 - 한셀 `.cell`과 옛 엑셀 `.xls`는 `.xlsx`로 변환한 사본으로 다루고, 결과도 `.xlsx`로 나옵니다. 한셀 2010 이하에서 저장한 `.cell`은 읽지 못합니다.
 - 텍스트가 있는 `.pdf`는 글과 표만 `.md` 사본으로 옮깁니다. PDF 결과물은 복원하지 못하고, 좁은 칸에서 줄이 갈린 이름이나 번호는 일부가 남을 수 있습니다.
-- 이미지, 스캔한 PDF, `.hwp`, 암호가 걸린 파일은 작업 사본에서 제외하고 화면에 알립니다.
+- 사진용으로 설치하면 `.png`, `.jpg`, `.webp`, `.bmp`, `.tif`에서 읽은 이름과 번호 자리에 태그를 적은 사본을 넘깁니다. **얼굴, 손글씨, 읽지 못했거나 잘못 읽은 글자는 AI에 그대로 보입니다.** 기본 설치에서는 사진을 넘기지 않습니다.
+- 스캔한 PDF, 아이폰 사진(`.heic`), `.hwp`, 암호가 걸린 파일은 작업 사본에서 제외하고 화면에 알립니다.
 - 대화 중 누락된 값은 `가려: 김하늘`, 앞으로 가리지 않을 단어는 `풀어: 하늘`을 입력해 조정할 수 있습니다. 이미 가려서 보낸 말은 풀 수 없습니다. (Claude Code에서는 뒤늦게 추가한 이름도 다음 요청부터 이전 대화 맥락까지 소급 마스킹됩니다.)
 - 이전 대화를 이어서 열 때도 `claude --resume` 대신 `ai-privacy-mask <폴더> -- --continue`로 실행해야 마스킹이 유지됩니다.
 - Codex 모드에서는 마스킹된 프롬프트를 바로 전송하고, 전송한 내용을 화면에 보여 줍니다. API 키 로그인에서는 첫 프롬프트에서 한 번 `ㅇ` 입력을 요구할 수 있습니다.
@@ -59,6 +66,7 @@ ai-privacy-mask ./상담자료 --roster 명단.csv    # 명단(csv, xlsx, xls, c
 - Windows와 macOS에서 `0.1.4` 대화형 실행을 확인했습니다. Claude Code는 `0.1.5`부터 세 운영체제의 자동 시험만 거쳤습니다.
 - `0.1.9`는 macOS의 실제 Codex(ChatGPT 로그인)에서 대화형·비대화형 실행을 확인했습니다. Windows의 Codex는 미검증입니다.
 - `0.1.11`은 macOS의 실제 Claude Code와 Codex에서 PDF·xls·cell을 비대화형으로 한 번씩 확인했습니다.
+- `0.1.12`는 macOS의 실제 Claude Code와 Codex에서 기본 설치와 사진용을 비대화형으로 한 번씩 확인했습니다. 휴대폰으로 찍은 사진과 Windows의 실제 앱은 미검증입니다.
 - 상세 미탐률과 잠재적 유출 경로는 [docs/막지-못하는-것.md](docs/막지-못하는-것.md), 버전별 변경 사항은 [CHANGELOG.md](CHANGELOG.md)를 참고하세요.
 
 ## RPP

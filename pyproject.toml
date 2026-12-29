@@ -4,11 +4,11 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ai-privacy-mask"
-version = "0.1.11"
+version = "0.1.12"
 description = "폴더의 개인정보를 가린 채 Claude Code나 Codex를 여는 명령"
 readme = "README.md"
 license = "AGPL-3.0-only"
-license-files = ["LICENSE", "NOTICE.md", "rpp/LICENSE", "ai_privacy_mask/names/LICENSE"]
+license-files = ["LICENSE", "NOTICE.md", "rpp/LICENSE", "ai_privacy_mask/names/LICENSE", "ai_privacy_mask/ocr/LICENSE", "ai_privacy_mask/label.LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "jsonschema>=4.18",
@@ -24,6 +24,10 @@ dependencies = [
     "tokenizers>=0.22,<1",
     "xlrd>=2.0.1,<3",
 ]
+
+# 사진 속 글자를 읽는 부품. 받는 양이 두 배쯤 되어 쓰는 사람만 깐다
+[project.optional-dependencies]
+photo = ["pillow>=11", "rapidocr==3.10.1"]
 
 [project.scripts]
 ai-privacy-mask = "ai_privacy_mask:main"

@@ -6,8 +6,11 @@
 실패한 명령의 출력은 바꿀 길이 없어 이름이 그대로 나간다(2.1.357에서 확인). 디스크에 진짜 이름이 없으면 둘 다 생기지 않는다.
 """
 
+import base64
 import csv
 import hashlib
+import importlib
+import importlib.util
 from importlib.metadata import PackageNotFoundError, version
 import json
 import os
@@ -33,6 +36,10 @@ except PackageNotFoundError:  # 따로 깔지 않고 저장소에서 바로 돌�
     MADE = ""
 RESULTS = "AI 결과"
 PICTURES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".pdf"}
+# 글자를 읽어 이름을 표시로 바꾼 사본을 놓을 수 있는 사진
+PHOTOS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
+# Claude Code는 50만 바이트가 넘거나 한쪽이 2000점을 넘는 그림을 다시 적어 보낸다(2.1.358에서 확인). 바이트가 달라지면 문이 막으므로 그보다 작게 놓는다
+HEAVY = 480_000
 CODE = {".py", ".js", ".mjs", ".ts", ".sh", ".ps1", ".bat", ".pyc"}  # AI가 일하며 짠 것은 결과가 아니다
 OLD = {".xls", ".cell"}  # 가린 .xlsx 사본으로 놓는 것
 YES = {"ㅇ", "응", "네", "예", "ㅇㅇ", "보내", "보내기", "y", "yes"}
@@ -40,7 +47,8 @@ YES = {"ㅇ", "응", "네", "예", "ㅇㅇ", "보내", "보내기", "y", "yes"}
 TEXT = {".txt", ".md", ".csv"}
 STUCK = "진짜 이름으로 되돌리지 못했거나 파일이 다른 프로그램에 열려 있어 아직 옮기지 못했습니다"
 STRAYED = "이 대화가 가리개를 거치지 않고 나가 여기서 멈췄습니다. 이 창을 닫고, 회사나 학교가 정한 Claude Code 연결 설정이 있는지 보세요"
-UNSEEN = "(그림은 가릴 수 없어 보여 주지 않습니다)"
+WITH_PHOTOS = 'uv tool install --reinstall "ai-privacy-mask[photo] @ git+https://github.com/airmang/ai-privacy-mask"'
+UNSEEN = "(여기서는 보여 주지 않는 그림입니다)"
 WIPED = "(가리지 못해 지운 내용)"
 # 요청에서 글이 아닌 칸
 KEPT = {
@@ -79,6 +87,7 @@ GUIDE = """이 폴더의 자료는 개인정보를 가린 사본이다. {marks} 
 명령에서는 이 폴더의 파일을 상대 경로로 부른다. 결과 파일은 이 폴더에 저장한다. 차례가 끝나면 저절로 선생님 폴더로 옮겨진다. 폴더 밖의 파일은 읽지 않는다.
 선생님이 원래 폴더나 그 안의 파일을 말하면 이 폴더의 같은 이름 사본을 뜻한다. 직접 열라고 해도 사본을 열어 답한다. 자료는 같고 이름만 가려져 있다.
 'AI 결과' 폴더에는 지난번까지 만든 결과가 있다. 지난 결과를 이어서 고칠 때는 그 폴더의 파일을 고친다.
+사진은 읽은 이름과 번호 자리에 표시를 적은 그림으로 있고, 그대로 열어 볼 수 있다. 자르거나 고친 그림과 새로 만든 그림은 열리지 않는다. 그림으로 줄 수 없는 사진은 읽은 글만 '이름.png.md'처럼 있다.
 PDF는 글과 표만 옮긴 '이름.pdf.md'로 있다. 그림과 원래 모양은 없다. "## 3쪽"은 원본의 쪽이다.
 선생님의 옛 엑셀(.xls)과 한셀(.cell)은 이름이 같은 .xlsx로 바꿔 두었다. 결과도 .xlsx로 만든다.
 .hwpx, .xlsx, .pptx, .docx는 파이썬(python-hwpx, openpyxl, python-pptx, python-docx)으로 읽고 쓸 수 있다."""
@@ -149,6 +158,20 @@ def is_picture(text):
     return text.startswith(("iVBORw0KGgo", "/9j/", "R0lGOD", "UklGR")) and re.fullmatch(r"[A-Za-z0-9+/=\s]+", text)
 
 
+def picture(block):
+    """요청에 실린 그림의 바이트. Claude는 source에, Codex는 image_url에 싣는다. 주소만 적은 것 따위는 빈 것이다."""
+    source = block.get("source")
+    code = (
+        source.get("data")
+        if isinstance(source, dict)
+        else re.sub(r"^data:image/[a-z]+;base64,", "", str(block.get("image_url")))
+    )
+    try:
+        return base64.b64decode(code, validate=True)
+    except (ValueError, TypeError):
+        return b""
+
+
 def shows_picture(path):
     """열면 AI에게 그림으로 보일 파일인지. 이름을 바꾼 것도 첫머리로 안다."""
     if path.suffix.lower() in PICTURES:
@@ -157,6 +180,18 @@ def shows_picture(path):
         return False
     with path.open("rb") as file:
         return file.read(12).startswith((b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"RIFF", b"BM", b"%PDF"))
+
+
+def engine(name):
+    """가리개 곁의 부품. 켜는 데 1~2초가 들어 쓸 일이 있을 때만 부른다."""
+    if (at := str(Path(GUARD[1]).parent)) not in sys.path:
+        sys.path.append(at)
+    return importlib.import_module(name)
+
+
+def photo_parts():
+    """사진에서 글자를 읽는 부품이 깔려 있는지. 무거워서 따로 까는 묶음에서는 [photo]를 붙였을 때만 깔린다."""
+    return importlib.util.find_spec("rapidocr") is not None
 
 
 def as_xlsx(path, room):
@@ -170,14 +205,10 @@ def as_xlsx(path, room):
                     return path
         except (KeyError, zipfile.BadZipFile):
             return path  # 읽을 수 있는지는 가리개가 본다
-    if (engine := str(Path(GUARD[1]).parent)) not in sys.path:
-        sys.path.append(engine)
-    import unpack  # 켜는 데 1~2초가 들어 이런 파일이 있을 때만 부른다
-
     made = Path(room) / hashlib.sha256(str(path).encode()).hexdigest()[:16] / (path.stem + ".xlsx")
     made.parent.mkdir()
     try:
-        made.write_bytes(unpack.modern(path, ".xlsx"))
+        made.write_bytes(engine("unpack").modern(path, ".xlsx"))
     except Exception as error:  # noqa: BLE001 - 망가진 파일이 어떤 오류를 낼지 모른다. 하나 때문에 폴더를 못 열지 않게 한다
         raise Fault("읽지 못했습니다.") from error
     return made
@@ -440,6 +471,30 @@ class Room:
         left, changed = self.unclean(), False
         if not left:
             return False
+        again = {
+            Path(rel): item["source"]
+            for rel, item in self.state["in"].items()
+            if (path := self.work / item["room"]) in left
+            and path.suffix.lower() in PHOTOS
+            and self.untouched(path)
+            and (source := self.folder / rel).is_file()
+            and digest(source) == item["source"]
+        }
+        if again:  # 사진은 새 이름까지 원본에서 다시 가린다
+            changed = True
+            for rel in list(again):
+                item = self.state["in"][str(rel)]
+                path = self.work / item["room"]
+                aside = self.base / "빼는 사진"
+                os.replace(path, aside)  # 치우고 나서 견준다. 그사이 AI가 고쳐 썼으면 되돌려 놓고 결과로 다룬다
+                if digest(aside) != item["stamp"]:
+                    os.replace(aside, vacant(path))
+                    del again[rel]
+                    continue
+                aside.unlink()
+                self.forget(item["room"])  # 파일은 이미 치웠다. 그 자리에 새로 생긴 것은 AI의 결과다
+            self.place(list(again), {str(rel): source for rel, source in again.items()})
+            self.save()
         files = [p for p in left if p.suffix.lower() in self.formats]
         with tempfile.TemporaryDirectory(dir=self.base) as room:
             stamps = {p: digest(p) for p in files}
@@ -504,8 +559,10 @@ class Room:
                 return [] if kind == "files" and is_text(keys[0]) else keys  # 쓰다 만 json은 글로만 본다
 
         def text(path):
-            """이름과 글. AI가 만든 그림이나 PDF는 안을 볼 길이 없어 이름만 본다."""
+            """이름과 글. 놓은 사진은 가린 글로 본다. AI가 만든 그림이나 PDF는 안을 볼 길이 없어 이름만 본다."""
             name = str(path.relative_to(self.work)).replace("_", " ")
+            if path.suffix.lower() in PHOTOS:
+                return name + "\n" + (self.photo(path.read_bytes()) or "")
             try:
                 return name + "\n" + plain(path.read_text(encoding="utf-8-sig"))
             except UnicodeDecodeError:
@@ -518,6 +575,10 @@ class Room:
                 + left("texts", {p: text(p) for p in files})
             )
         )
+
+    def photo(self, raw):
+        """이름을 표시로 바꿔 놓은 바로 그 사진이면 거기서 읽어 가린 글. 한 바이트라도 다르면 None이다."""
+        return self.state.get("photos", {}).get(hashlib.sha256(raw).hexdigest())
 
     def take_out(self, path):
         """AI 자리에서 뺀다. 원본의 사본이거나 이미 옮긴 결과면 지우고, 아니면 따로 둔다."""
@@ -552,6 +613,9 @@ class Room:
 
     def drop(self, rel):
         (self.work / rel).unlink(missing_ok=True)
+        self.forget(rel)
+
+    def forget(self, rel):
         self.state["base"].pop(rel, None)
         self.state["in"] = {source: item for source, item in self.state["in"].items() if item["room"] != rel}
 
@@ -567,7 +631,10 @@ class Room:
         for left in self.base.glob("tmp*"):  # 강제로 꺼지면 바꾸다 만 원본의 사본이 남는다
             shutil.rmtree(left, ignore_errors=True)
         if any(self.state.get(key, "") != value for key, value in self.by.items()):
-            self.state = {**self.state, **self.by, "in": {}}
+            self.state = {**self.state, **self.by, "in": {}, "photos": {}}  # 옛 사진은 옛 명단으로 가린 것이다
+        photos = PHOTOS if photo_parts() else set()
+        if not photos:
+            self.state["photos"] = {}  # 사진 없이 쓰기로 했으면 지난 대화에 남은 사진도 보내지 않는다
         found, skipped = {}, []
         for path in sorted(self.folder.rglob("*")):
             rel = path.relative_to(self.folder)
@@ -578,12 +645,17 @@ class Room:
                 kind in self.formats
                 or kind in OLD
                 and ".xlsx" in self.formats
-                or kind == ".pdf"
+                or kind in photos | {".pdf"}
                 and rel.parts[0] != RESULTS
             ):
                 found[str(rel)] = digest(path)
             elif rel.parts[0] != RESULTS:
-                skipped.append(str(rel))
+                skipped.append(f"{rel} (사진용으로 깔아야 넣습니다)" if kind in PHOTOS else str(rel))
+                if kind in PHOTOS:
+                    self.tell(
+                        "사진 속 이름까지 가려 맡기려면 이렇게 다시 까세요. 얼굴과 손글씨는 가리지 못합니다",
+                        WITH_PHOTOS,
+                    )
         # 원본도 사본도 그대로인 것만 남기고 새로 놓는다. 결과로 옮기지 못한 파일은 지우지 않는다.
         self.state["in"] = {
             rel: item
@@ -598,14 +670,37 @@ class Room:
             if rel not in keep and digest(path) == self.state["base"].get(rel):
                 self.drop(rel)
         fresh = [Path(rel) for rel in found if rel not in self.state["in"]]
+        self.place(fresh, found)
+        self.save()  # 아래에서 끊겨도, 방금 놓은 사본을 다음에 AI의 결과로 보지 않게 한다
+        self.note(
+            path.read_text(encoding="utf-8-sig")
+            for item in self.state["in"].values()
+            if (path := self.work / item["room"]).suffix.lower() in TEXT and path.is_file() and is_text(path)
+        )
+        self.reapply()  # 나중에 읽은 자료에서 안 이름이 먼저 놓은 사본에 남았을 수 있다
+        self.save()
+        for rel, item in self.state["in"].items():
+            if self.placed_photo(item["room"]):
+                self.tell("사진은 읽은 글자만 가렸습니다. 얼굴과 손글씨, 읽지 못한 글자는 AI에게 그대로 보입니다", rel)
+        return len([rel for rel in fresh if str(rel) in self.state["in"]]), skipped + [
+            rel + (" (엑셀이나 한셀에서 xlsx로 저장해 넣어 주세요)" if Path(rel).suffix.lower() in OLD else "")
+            for rel in found
+            if rel not in self.state["in"]
+        ]
+
+    def place(self, fresh, found):
+        """원본들을 가려 AI 자리에 놓는다. found는 원본마다 그 지문."""
         with tempfile.TemporaryDirectory(dir=self.base) as room:
-            ready = []
+            ready, seen = [], {}
             for rel in fresh:
                 try:
-                    ready.append((rel, self.readable(rel, room)))
+                    ready.append((rel, self.readable(rel, room, seen)))
                 except Fault:
                     pass  # 놓이지 않은 것은 아래에서 알린다
             placed = self.copies(ready, room)
+            for rel, (copy, pages) in seen.items():
+                if rel in placed:
+                    self.draw(rel, copy, pages, placed[rel], room)
             masked = self.folders(placed, marked=False)
             for rel, item in placed.items():
                 if item.get("unread"):
@@ -621,19 +716,21 @@ class Room:
                     {"source": found[str(rel)], "room": at, "stamp": stamp},
                     stamp,
                 )
-        self.save()  # 아래에서 끊겨도, 방금 놓은 사본을 다음에 AI의 결과로 보지 않게 한다
-        self.note(
-            path.read_text(encoding="utf-8-sig")
-            for item in self.state["in"].values()
-            if (path := self.work / item["room"]).suffix.lower() in TEXT and path.is_file() and is_text(path)
-        )
-        self.reapply()  # 나중에 읽은 자료에서 안 이름이 먼저 놓은 사본에 남았을 수 있다
-        self.save()
-        return len([rel for rel in fresh if str(rel) in self.state["in"]]), skipped + [
-            rel + (" (엑셀이나 한셀에서 xlsx로 저장해 넣어 주세요)" if Path(rel).suffix.lower() in OLD else "")
-            for rel in found
-            if rel not in self.state["in"]
-        ]
+
+    def draw(self, rel, copy, pages, item, room):
+        """읽은 글을 가린 것(item)으로, 사진의 이름과 번호 자리에 표시를 적은 그림을 만든다. 만들지 못하면 가린 글을 그대로 놓는다."""
+        text = Path(item["path"]).read_text(encoding="utf-8-sig")
+        if len(pages) > 1:
+            self.tell("여러 쪽을 담은 사진이라 읽은 글만 넣었습니다", str(rel))
+            return
+        try:
+            [made] = engine("scan").show(str(copy), tempfile.mkdtemp(dir=room), pages, [text], HEAVY)["files"]
+        except Exception:  # noqa: BLE001 - 무엇이 잘못됐든 원본을 놓지 않는다
+            self.tell("표시를 적지 못해 사진 대신 읽은 글만 넣었습니다", str(rel))
+            return
+        name = Path(item["name"].removesuffix(".md"))
+        item |= {"path": made, "name": name.stem + Path(made).suffix}
+        self.state.setdefault("photos", {})[digest(Path(made))] = text
 
     def preview(self, text):
         """가리면 어떻게 되는지만 본다. 이름표에는 적지 않는다."""
@@ -641,9 +738,25 @@ class Room:
         self.guard.call("discard", {"scope": self.scope, "draft": out["draft"]})
         return out["texts"]["0"]
 
-    def readable(self, rel, room):
-        """가리개에 넘길 파일. 옛 엑셀과 한셀은 xlsx로, PDF는 글로 옮긴 것을 넘긴다."""
+    def readable(self, rel, room, seen):
+        """가리개에 넘길 파일. 옛 엑셀과 한셀은 xlsx로, PDF와 사진은 글로 옮긴 것을 넘긴다. 사진에서 읽은 글과 자리는 seen에 적는다."""
         path = self.folder / rel
+        if path.suffix.lower() in PHOTOS:
+            copy = Path(tempfile.mkdtemp(dir=room)) / ("사진" + path.suffix)
+            try:
+                shutil.copyfile(path, copy)  # 읽은 사진과 그리는 사진이 같아야 한다. 원본은 그사이 바뀔 수 있다
+                pages = engine("scan").look(str(copy))
+            except Exception as error:  # noqa: BLE001 - 망가진 사진이 어떤 오류를 낼지 모른다
+                raise Fault("읽지 못하는 사진입니다.") from error
+            seen[rel] = copy, pages
+            made = Path(tempfile.mkdtemp(dir=room)) / (path.name + ".md")
+            texts = [page["text"] for page in pages]
+            made.write_text(
+                "\n\n".join(f"## {n}쪽\n\n{text}" for n, text in enumerate(texts, 1)) if len(texts) > 1 else texts[0],
+                encoding="utf-8",
+                newline="",
+            )
+            return made
         if path.suffix.lower() != ".pdf":
             return as_xlsx(path, room)
         try:
@@ -761,6 +874,7 @@ class Room:
             if not isinstance(value, dict):
                 return value
             kind = str(value.get("type"))
+            blind = {"type": "input_text" if kind.startswith("input_") else "text", "text": UNSEEN}
             if value.get("role") == "assistant" and isinstance(value.get("content"), list):
                 said = [
                     block if block.get("type") == "thinking" else walk(block, change, False)
@@ -768,12 +882,14 @@ class Room:
                     if block.get("type") != "thinking" or change(block["thinking"], False) == block["thinking"]
                 ]
                 return {**value, "content": said or [{"type": "text", "text": WIPED}]}
+            if kind in ("image", "input_image") and (seen := self.photo(picture(value))) is not None:
+                return value if change(seen, False) == seen else blind  # 뒤늦게 안 이름이 그 그림에 있을 수 있다
             if kind in ("image", "document") and not (
                 isinstance(value.get("source"), dict) and value["source"].get("type") == "text"
             ):
-                return {"type": "text", "text": UNSEEN}
+                return blind
             if kind in ("input_image", "input_file", "input_audio"):
-                return {"type": "input_text", "text": UNSEEN}
+                return blind
             # 앱과 AI가 쓴 글에서는 아는 이름만 본다
             find &= value.get("role") not in ("assistant", "developer") and not kind.endswith(
                 ("reasoning", "_call", "_tools", "tool_search_output")
@@ -880,6 +996,9 @@ class Room:
                 }
             self.settled()
             self.send = None
+            # 자료를 놓으며 생긴 알림은 첫 말을 보낼 때 보인다
+            waiting = dict(self.news) if name == "UserPromptSubmit" and not self.quiet else {}
+            news = self.report() if waiting else ""
             try:
                 if self.doubt:  # 앞에서 가리개의 답을 받지 못했다. 다시 물어 놓은 자료까지 살핀 뒤에 잇는다
                     self.guard.call("scope/open", {"scope": self.scope})
@@ -889,6 +1008,7 @@ class Room:
                 out = getattr(self, "on_" + name)(event) or {}
             except Exception:
                 self.doubt = True
+                self.news = waiting | self.news
                 if name != "PostToolUse":
                     raise  # 앱이 하던 일을 막는다
                 out = self.wipe(event)  # 도구는 이미 돌아, 막아도 결과가 AI에 간다. 지운 것으로 바꾼다
@@ -897,6 +1017,11 @@ class Room:
                     if left():  # 가리는 도중에 멈췄다. 이어 쳐도 앞말을 이미 보낸 것으로 보지 않는다
                         self.send, self.left = None, ""
                     self.outbox[turn] = self.send
+        if news and left():  # 멈춘 말의 답은 보이지 않는다. 다음 말에 알린다
+            self.news = waiting | self.news
+        elif news:
+            key = "reason" if "decision" in out else "systemMessage"
+            out[key] = "\n\n".join(filter(None, [out.get(key), news]))
         if "own" in out:
             out["hookSpecificOutput"] = {"hookEventName": name, **out.pop("own")}
         return out
@@ -1046,16 +1171,17 @@ class Room:
         }
         path = given.get("file_path") or given.get("notebook_path") or given.get("path")
         command = str(given.get("command", ""))
+        seeing = event["tool_name"] == "view_image" or event["tool_name"] == "Read" and path
         if (
-            event["tool_name"] == "view_image"
-            or event["tool_name"] == "Read"
-            and path
-            and shows_picture(self.work / path)
+            seeing
+            and (self.work / (path or "")).exists()
+            and not self.placed_photo(path)
+            and (event["tool_name"] != "Read" or shows_picture(self.work / path))
         ):
             return {
                 "own": {
                     "permissionDecision": "deny",
-                    "permissionDecisionReason": "그림과 PDF에는 가리지 못한 이름이나 얼굴이 있을 수 있어 열지 않습니다. 글과 표만 보고 일하세요. 선생님의 PDF는 글로 옮긴 '이름.pdf.md'가 있습니다. 문서 안의 그림은 그대로 두면 됩니다.",
+                    "permissionDecisionReason": "이 그림이나 PDF는 가린 것이 아니라 열지 않습니다. 볼 수 있는 그림은 선생님의 사진에 표시를 적어 놓은 것 그대로뿐입니다. 글과 표만 보고 일하세요. 선생님의 PDF는 글로 옮긴 '이름.pdf.md'가 있습니다. 문서 안의 그림은 그대로 두면 됩니다.",
                 }
             }
         if (
@@ -1072,6 +1198,10 @@ class Room:
             }
         if flat(str(given)) != flat(str(event["tool_input"])):
             return {"own": {"updatedInput": given}}
+
+    def placed_photo(self, path):
+        path = self.work / (path or "")
+        return path.suffix.lower() in PHOTOS and path.is_file() and self.photo(path.read_bytes()) is not None
 
     def untouched(self, path):
         return path.is_file() and any(
@@ -1112,6 +1242,8 @@ class Room:
     def on_PostToolUse(self, event):
         """AI에게 가는 도구 결과를 가린다. 내가 놓은 그대로인 사본을 읽은 것만 지나친다."""
         path = event["tool_input"].get("file_path") or event["tool_input"].get("notebook_path")
+        if event["tool_name"] == "Read" and path and self.placed_photo(path):
+            return  # 여기서 바뀌어도 문이 바이트를 다시 견준다
         found, walk = [], self.walker(event)
         walk(event["tool_response"], lambda s: found.append(s) or s, lambda k: found.append(k) or k)
         if event["tool_name"] == "Read" and path and self.untouched(Path(path).resolve()):

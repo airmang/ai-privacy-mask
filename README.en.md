@@ -14,7 +14,7 @@ ai-privacy-mask <folder>                # Claude Code
 ai-privacy-mask <folder> --app codex    # Codex (tested on macOS)
 ```
 
-It reads `.hwpx`, `.xlsx`, `.pptx`, `.docx`, `.txt`, `.md`, `.csv` and `.json`. Hancell `.cell` and old Excel `.xls` files are converted to `.xlsx`. PDFs with real text become a Markdown copy of their text and tables; a name or number split across lines in a narrow cell can leave a piece behind. Images, scanned PDFs, `.hwp` and password-protected files are left out.
+It reads `.hwpx`, `.xlsx`, `.pptx`, `.docx`, `.txt`, `.md`, `.csv` and `.json`. Hancell `.cell` and old Excel `.xls` files are converted to `.xlsx`. PDFs with real text become a Markdown copy of their text and tables; a name or number split across lines in a narrow cell can leave a piece behind. Scanned PDFs, `.hwp` and password-protected files are left out. So are images, unless you install with `uv tool install --reinstall "ai-privacy-mask[photo] @ git+https://github.com/airmang/ai-privacy-mask"`: then names and numbers it can read in a photo are replaced with tags, but faces, handwriting and text it misreads stay visible to the AI.
 
 The table linking tags to real values, with some of the text around names, is stored unencrypted in `~/.aegis`. Delete it when you are done.
 

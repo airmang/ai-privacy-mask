@@ -506,7 +506,7 @@ def apply(book, names, path: str, text: str, grids: list[list[list]] = (), old: 
     near = privacy.joined(listed, names, {*full, *short})
     spaced = {re.sub("[^가-힣]", "", m[1]) for rule in privacy.SPACED for m in rule.finditer(whole)}
     # '김솔세특'이나 '김 민 준', '솔이가'로만 나온 이름
-    for name in sorted(name for name in full if name in near or name in spaced or any(privacy.nicked(names, name))):
+    for name in sorted(name for name in full if name in near or name in spaced or privacy.nicked(names, name)):
         book.add(name, "이름")
     for m in re.finditer(
         rf"(?:{privacy.CELL[0]}|(?:성명|이름|학생)\s?[:：]\s?)([가-힣])[^\S\n]+([가-힣])(?= ?(?:[,\t|\"<>]|$))",

@@ -26,17 +26,28 @@
 
 ## 2. 설치
 
+사진도 맡기실지 먼저 여쭙니다. 사진용은 사진 속 이름과 번호를 가려 AI에게 보여 주지만, **얼굴과 손글씨, 읽지 못한 글자는 그대로 보입니다.** 받는 부품도 80MB쯤에서 150MB쯤으로 늡니다. 잘 모르겠다고 하시면 기본으로 깝니다. 나중에 바꿀 수 있습니다.
+
+기본 (사진은 AI에게 보내지 않음):
+
 ```bash
 uv tool install git+https://github.com/airmang/ai-privacy-mask
 ```
 
-git이 없으면 이렇게 깝니다.
+사진용:
+
+```bash
+uv tool install "ai-privacy-mask[photo] @ git+https://github.com/airmang/ai-privacy-mask"
+```
+
+git이 없으면 이렇게 깝니다. 사진용은 둘째 줄입니다.
 
 ```bash
 uv tool install https://github.com/airmang/ai-privacy-mask/archive/refs/heads/main.zip
+uv tool install "ai-privacy-mask[photo] @ https://github.com/airmang/ai-privacy-mask/archive/refs/heads/main.zip"
 ```
 
-이미 깔려 있으면 같은 명령에 `--reinstall`을 붙여 새 판으로 올립니다. 약 280MB를 받으므로 몇 분 걸릴 수 있습니다.
+이미 깔려 있으면 같은 명령에 `--reinstall`을 붙여 새 판으로 올립니다. 기본과 사진용을 서로 바꿀 때도 같습니다. 몇 분 걸릴 수 있습니다.
 
 `ai-privacy-mask --help`가 나오면 됩니다. 명령을 찾지 못하면 여쭌 뒤 `uv tool update-shell`을 하고, 사용자에게 새 터미널을 열게 하세요. 지금 대화에서는 전체 경로로 부르면 됩니다.
 
@@ -62,6 +73,8 @@ ai-privacy-mask 자료 --home 확인 -- --version
 ```text
 [학생1] 학생 상담. 어머니 연락처 [전화1].
 ```
+
+사진용으로 깔았으면 `uv tool list --show-extras`에서 `ai-privacy-mask` 옆에 `photo`가 보이는지도 봅니다.
 
 바꾸기 전과 뒤를 사용자에게 나란히 보여 주고 임시 폴더를 지웁니다. 확인한 것은 자료를 가리는 데까지이고, 실제 대화와 결과 되돌리기는 해 보지 않았다고 함께 알리세요. 이름이나 번호가 남아 있으면 쓰지 마시라고 알리고, 나온 글을 [이슈](https://github.com/airmang/ai-privacy-mask/issues)에 올릴 수 있다고 말씀드리세요.
 
@@ -90,7 +103,7 @@ ai-privacy-mask "자료 폴더" --app codex
 - 이름표와 가린 사본이 `~/.aegis`에 남습니다. 이름표에는 이름 둘레의 글이 조금 함께 적힐 수 있습니다.
 - Codex로 열면, Codex에 따로 넣어 둔 다른 훅도 그 창에서는 승인 없이 돕니다.
 
-그림과 스캔한 PDF, 옛 한글(hwp), 한셀 2010 이하에서 저장한 cell은 넘기지 않습니다. 글자가 든 PDF는 글과 표만 옮겨 넘깁니다. 자세한 한계는 [막지 못하는 것](docs/막지-못하는-것.md)에 있습니다.
+기본으로 깔았으면 사진을 넘기지 않고, 넣지 않았다고 알립니다. 사진용으로 깔았으면 사진(png, jpg, webp, bmp, tif)은 읽은 이름과 번호를 표시로 바꾼 사본을 넘깁니다. **얼굴과 손글씨, 읽지 못한 글자는 그대로 AI에게 보이니, 보내면 안 되는 사진은 폴더에서 빼시라고 꼭 알려 주세요.** 아이폰 사진(heic), 문서 안의 그림, 스캔한 PDF, 옛 한글(hwp), 한셀 2010 이하에서 저장한 cell은 넘기지 않습니다. 글자가 든 PDF는 글과 표만 옮겨 넘깁니다. 자세한 한계는 [막지 못하는 것](docs/막지-못하는-것.md)에 있습니다.
 
 설치는 여기까지입니다.
 
