@@ -192,7 +192,8 @@ def codex(room, url, rest):
     ]
     config += [
         f"developer_instructions={json.dumps(room.guide, ensure_ascii=False)}",
-        f'projects.{json.dumps(str(room.work))}.trust_level="trusted"',
+        # 길을 키에 적으면 Codex가 '.aegis'의 점에서 키를 나눈다. 그래서 값에 적는다
+        f'projects={{{json.dumps(str(room.work), ensure_ascii=False)}={{trust_level="trusted"}}}}',
         'model_provider="openai"',
         f'openai_base_url="{url}v1"',
         "features.enable_request_compression=false",  # 눌러 담은 요청은 문이 읽지 못한다
