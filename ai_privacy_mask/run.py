@@ -192,7 +192,8 @@ def codex(room, url, rest):
     ]
     config += [
         f"developer_instructions={json.dumps(room.guide, ensure_ascii=False)}",
-        f'projects.{json.dumps(str(room.work))}.trust_level="trusted"',
+        # 길을 키에 적으면 Codex가 '.aegis'의 점에서 키를 나눈다. 그래서 값에 적는다
+        f'projects={{{json.dumps(str(room.work), ensure_ascii=False)}={{trust_level="trusted"}}}}',
         'model_provider="openai"',
         f'openai_base_url="{url}v1"',
         "features.enable_request_compression=false",  # 눌러 담은 요청은 문이 읽지 못한다
@@ -350,7 +351,7 @@ def main():
     parser = argparse.ArgumentParser(description="이름을 가린 채 Claude Code나 Codex로 일합니다.")
     parser.add_argument("folder", type=Path)
     parser.add_argument("--app", choices=APPS, default="claude")
-    parser.add_argument("--roster", type=Path, help="학생 명단(csv, xlsx). 넣으면 놓치는 이름이 줄어듭니다")
+    parser.add_argument("--roster", type=Path, help="학생 명단(csv, xlsx, xls, cell). 넣으면 놓치는 이름이 줄어듭니다")
     parser.add_argument("--home", type=Path, default=Path.home() / ".aegis", help="이름표와 가린 사본을 두는 곳")
     parser.add_argument(
         "--guard", type=shlex.split, default=GUARD, help="다른 RPP 가리개를 쓸 때 그 명령(--home은 붙여 준다)"

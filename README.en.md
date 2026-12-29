@@ -4,9 +4,9 @@ Masks personal data before you hand files to Claude Code or Codex.
 
 [한국어](README.md)
 
-Give it a folder. It makes a copy with names, phone numbers, emails, addresses, birth dates and student numbers replaced by tags like `[학생1]`, and opens the AI there. Files the AI produces come back with the real values. All masking happens on your computer.
+Give it a folder. It makes a copy with names, phone numbers, emails, addresses, birth dates, student numbers and bank account numbers replaced by tags like `[학생1]`, and opens the AI there. Files the AI produces come back with the real values. All masking happens on your computer. For birth dates, only the year is masked.
 
-This is a test release and it misses names: about 7.5% in our synthetic Korean school documents, 2.2% if you give it a roster. On a harder set with many unusual names it misses about 9%, or 7% with a roster. It only targets Korean school documents for now, and the messages on screen are in Korean.
+This is a test release and it misses names: about 7.5% in our synthetic Korean school documents, 2.2% if you give it a roster. On a harder set with many unusual names it misses about 9%, or 5% with a roster. It only targets Korean school documents for now, and the messages on screen are in Korean.
 
 ```
 uv tool install git+https://github.com/airmang/ai-privacy-mask
@@ -14,7 +14,9 @@ ai-privacy-mask <folder>                # Claude Code
 ai-privacy-mask <folder> --app codex    # Codex (tested on macOS)
 ```
 
-The table linking tags to real values is stored unencrypted in `~/.aegis`. Delete it when you are done.
+It reads `.hwpx`, `.xlsx`, `.pptx`, `.docx`, `.txt`, `.md`, `.csv` and `.json`. Hancell `.cell` and old Excel `.xls` files are converted to `.xlsx`. PDFs with real text become a Markdown copy of their text and tables; a name or number split across lines in a narrow cell can leave a piece behind. Images, scanned PDFs, `.hwp` and password-protected files are left out.
+
+The table linking tags to real values, with some of the text around names, is stored unencrypted in `~/.aegis`. Delete it when you are done.
 
 Issues and pull requests are welcome, in English or Korean: names it missed, install problems, guards for other languages or fields, other agents. Don't post real personal data. Help with the name model is especially welcome: the test texts and scorer are in [benchmark](benchmark). To report a way data leaks out, see [SECURITY.md](SECURITY.md).
 

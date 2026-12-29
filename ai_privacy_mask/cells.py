@@ -8,14 +8,17 @@ from __future__ import annotations
 import io
 import posixpath
 import re
+import struct
 import zipfile
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date
 from difflib import SequenceMatcher
 from html import unescape
+from pathlib import Path
 from xml.sax.saxutils import escape
 
+import openpyxl
 from lxml import etree
 from openpyxl.formula.translate import Translator
 from openpyxl.styles.numbers import BUILTIN_FORMATS_REVERSE
@@ -26,11 +29,105 @@ from edit import EditError
 
 MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 DRAWN = "{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}"
+MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+OFFICE = "{urn:schemas-microsoft-com:office:office}"
 LINK = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 
 
+def plain(data: bytes) -> bytes:
+    """한셀은 칸 서식을 제 것과 표준 것 두 벌로 묶어 적는다(xlsx로 저장해도 같다). openpyxl은 묶음을 건너뛰어 서식 번호가 밀리고,
+    생년월일이 숫자로 읽히거나 파일이 열리지 않는다. 표준 것만 남긴다. 묶음이 없으면 받은 그대로 돌려준다."""
+    with zipfile.ZipFile(io.BytesIO(data)) as old:
+        if "xl/styles.xml" not in old.namelist() or b"AlternateContent" not in (part := old.read("xl/styles.xml")):
+            return data
+        root = _xml(part)
+        while (both := root.find(f".//{MC}AlternateContent")) is not None:
+            # 표준 것이 비었으면 한컴 것이라도 둔다. 자리가 비면 뒤의 서식 번호가 밀린다
+            kept = max(both, key=lambda one: (len(one) > 0, one.tag == f"{MC}Fallback"), default=())
+            at, above = both.getparent().index(both), both.getparent()
+            above[at : at + 1] = list(kept)
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as new:
+            for info in old.infolist():
+                new.writestr(info, etree.tostring(root) if info.filename == "xl/styles.xml" else old.read(info))
+    return out.getvalue()
+
+
+_END = 0xFFFFFFFE
+# 속이 빈 개체와 그림. 가리키는 줄과 도형을 그대로 둘 수 있어 문서가 깨지지 않는다
+NO_OBJECT = (
+    struct.pack("<8s16x5H6x9I", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", 0x3E, 3, 0xFFFE, 9, 6, 0, 1, 1, 0, 4096, _END, 0, _END, 0)
+    + struct.pack("<I", 0) + b"\xff" * 432  # 자리표는 0번 구역
+    + struct.pack("<2I", 0xFFFFFFFD, _END) + b"\xff" * 504
+    + struct.pack("<64sH2B3I36xI8x", "Root Entry".encode("utf-16-le"), 22, 5, 1, *[0xFFFFFFFF] * 3, _END)
+    + struct.pack("<68x3I48x", *[0xFFFFFFFF] * 3) * 3
+)  # fmt: skip
+NO_PICTURE = {
+    ".emf": struct.pack("<2I8i4s3I2H3I4i", 1, 88, 0, 0, 1, 1, 0, 0, 100, 100, b" EMF", 0x10000, 108, 2, 1, 0, 0, 0, 0, 1024, 768, 320, 240)
+    + struct.pack("<5I", 14, 20, 0, 16, 20),
+    # 놓는 자리의 머리(22바이트, 끝은 검산값), 표준 머리(18), 끝줄(6)
+    ".wmf": struct.pack("<I6HI", 0x9AC6CDD7, 0, 0, 0, 100, 100, 1440, 0) + struct.pack("<H", 0x9AC6 ^ 0xCDD7 ^ 1440)
+    + struct.pack("<3HI H I H", 1, 9, 0x300, 12, 0, 3, 0) + struct.pack("<IH", 3, 0),
+}  # fmt: skip
+
+
+def _no_picture(name: str) -> bytes:
+    from PIL import Image  # 한글 도구의 환경(hwpx-tools)에는 없다
+
+    ext, out = posixpath.splitext(name)[1].lower(), io.BytesIO()
+    if ext not in NO_PICTURE:
+        Image.new("L", (1, 1), 255).save(out, Image.registered_extensions().get(ext, "PNG"))
+    return NO_PICTURE.get(ext) or out.getvalue()
+
+
+def emptied(file: zipfile.ZipFile) -> dict[str, bytes]:
+    """엑셀에 끼워 넣은 것 가운데 안을 읽지 못하는 개체(옛 엑셀 따위)와 그 겉모습을 찍어 둔 그림을 비운 것으로."""
+
+    def links(name):
+        folder, base = posixpath.split(name)
+        rels = f"{folder}/_rels/{base}.rels"
+        return {
+            r.get("Id"): posixpath.normpath(posixpath.join("/" + folder, r.get("Target"))).lstrip("/")
+            for r in (_xml(file.read(rels)) if rels in names else ())
+            if r.get("TargetMode") != "External" and r.get("Target")
+        }
+
+    names, blank = set(file.namelist()), {}
+    lost = {
+        n for n in names if n.lower().startswith("xl/embeddings/") and not re.search(r"\.(?:xlsx|pptx|docx)$", n, re.I)
+    }
+    for sheet in names if lost else ():
+        if not sheet.startswith("xl/worksheets/") or not lost & {*(near := links(sheet)).values()}:
+            continue
+        root = _xml(file.read(sheet))
+        gone = [one for one in root.iter(MAIN + "oleObject") if near.get(one.get(LINK)) in lost]
+        # 겉모습은 개체에 바로 이어지거나(objectPr) 같은 번호의 VML 도형에 있다. 머리글 로고의 VML(legacyDrawingHF)은
+        # 번호를 따로 매기므로 보지 않는다
+        seen = {near.get(look.get(LINK)) for one in gone for look in one.iter(MAIN + "objectPr")}
+        shapes = {f"_x0000_s{one.get('shapeId')}" for one in gone}
+        for vml in {near.get(one.get(LINK)) for one in root.iter(MAIN + "legacyDrawing")} & names:
+            drawn = links(vml)  # VML은 XML 문법이 틀린 채로도 저장된다
+            page = etree.fromstring(
+                file.read(vml), etree.XMLParser(recover=True, resolve_entities=False, no_network=True)
+            )
+            if page is None:  # 어느 도형의 것인지 알 수 없으면 모두 비운다
+                seen |= {*drawn.values()}
+                continue
+            for shape in page.iter("{*}shape"):
+                if {shape.get("id"), shape.get(OFFICE + "spid")} & shapes:
+                    seen |= {drawn.get(image.get(OFFICE + "relid")) for image in shape.iter("{*}imagedata")}
+        blank |= {name: _no_picture(name) for name in seen & names}
+    return blank | dict.fromkeys(lost, NO_OBJECT)
+
+
+def load_workbook(source, **options):
+    """엑셀을 읽는다. 엔진은 openpyxl의 것 대신 이것으로 열어, 한셀이 저장한 파일도 서식이 밀리지 않게 한다."""
+    data = source.read() if hasattr(source, "read") else Path(source).read_bytes()
+    return openpyxl.load_workbook(io.BytesIO(plain(data)), **options)
+
+
 def _parts(data: bytes) -> dict[str, bytes]:
-    with zipfile.ZipFile(io.BytesIO(data)) as file:
+    with zipfile.ZipFile(io.BytesIO(plain(data))) as file:
         return {name: file.read(name) for name in file.namelist() if not name.endswith("/")}
 
 
