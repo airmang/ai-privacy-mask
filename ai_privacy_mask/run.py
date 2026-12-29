@@ -184,7 +184,7 @@ def codex(room, url, rest):
             subprocess.list2cmdline([sys.executable, str(Path(__file__).with_name("post.py")), str(wait - 5)])
         )
 
-    room.passed, room.smooth = False, True
+    room.passed, room.smooth, room.quiet = False, True, rest[:1] == ["exec"]
     config = [
         f'hooks.{event}=[{{hooks=[{{type="command",command={command(wait)},timeout={wait}}}]}}]'
         for event, wait in EVENTS.items()
@@ -471,6 +471,8 @@ def main():
             file=sys.stderr,
         )
     command = [*program, *open_with(room, url, rest)]
+    if room.quiet and (news := room.report()):  # 창이 없으면 보내기 전에 알릴 길이 여기뿐이다
+        print(news, file=sys.stderr)
     try:
         if args.app == "codex" and rest[:1] == ["exec"]:  # 창 없이 도는 답은 우리가 되돌려 보인다
             process = subprocess.Popen(

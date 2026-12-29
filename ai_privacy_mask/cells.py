@@ -24,6 +24,7 @@ from openpyxl.formula.translate import Translator
 from openpyxl.styles.numbers import BUILTIN_FORMATS_REVERSE
 from openpyxl.utils import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
 from openpyxl.utils.cell import SHEETRANGE_RE
+from openpyxl.worksheet import _reader
 
 from edit import EditError
 
@@ -32,6 +33,17 @@ DRAWN = "{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}"
 MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 OFFICE = "{urn:schemas-microsoft-com:office:office}"
 LINK = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+
+
+def _dated(value, *args, _from_excel=_reader.from_excel, **options):
+    """날짜 서식이 걸린 수를 날짜로. openpyxl은 날짜가 될 수 없는 수(8자리 학번, 전화번호)를 버리고 #VALUE!로 읽어, 가리지 못한 번호가 사본에 남는다. 적힌 수 그대로 읽는다."""
+    try:
+        return _from_excel(value, *args, **options)
+    except (OverflowError, ValueError):
+        return value
+
+
+_reader.from_excel = _dated
 
 
 def plain(data: bytes) -> bytes:

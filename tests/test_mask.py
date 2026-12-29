@@ -1,11 +1,16 @@
 """깔린 ai-privacy-mask 명령을 가짜 claude와 함께 끝까지 돌린다. 이름과 번호는 모두 지어낸 것이다."""
+import hashlib
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
+import ai_privacy_mask  # noqa: F401
 from openpyxl import Workbook, load_workbook
+from PIL import Image, ImageDraw, ImageFont
 
 APP = '''
 import json, os, sys
@@ -24,12 +29,14 @@ def ask(event):
 
 
 from openpyxl import load_workbook
+import hashlib
+pictures = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in Path().rglob("*.png")}
 seen = {str(p): [[c.value for c in row] for row in load_workbook(p).active] if p.suffix == ".xlsx" else p.read_text(encoding="utf-8")
-        for p in Path().rglob("*") if p.is_file()}
+        for p in Path().rglob("*") if p.is_file() and p.suffix != ".png"}
 said = ask({"hook_event_name": "UserPromptSubmit", "prompt": "김민준 학생 어머니께 보낼 글을 써 줘. 전화는 010-1234-5678이야.", "session_id": "s"})
 name = next(row[1] for rows in seen.values() if isinstance(rows, list) for row in rows if row[0] != "학번")
 Path("안내문.txt").write_text(name + " 학생 안내문", encoding="utf-8")
-Path(os.environ["SEEN"]).write_text(json.dumps([args, seen, said], ensure_ascii=False), encoding="utf-8")
+Path(os.environ["SEEN"]).write_text(json.dumps([args, seen, said, pictures], ensure_ascii=False), encoding="utf-8")
 '''
 
 
@@ -42,6 +49,10 @@ def test_nothing_real_goes_out_and_results_come_back(tmp_path):
         book.active.append(row)
     book.save(folder / "성적.xlsx")
     (folder / "상담.txt").write_text("이서연 학생 상담. 김민준 학생과 다툼.\n", encoding="utf-8")
+    photo = Image.new("RGB", (700, 120), "white")
+    font = ImageFont.truetype(str(next(Path(sys.modules["ai_privacy_mask"].__file__).parent.glob("label.woff2"))), 34)
+    ImageDraw.Draw(photo).text((40, 35), "학생 이서연 결석 010-1234-5678", "black", font)
+    photo.save(folder / "이서연 쪽지.png")
     before = {p.name: p.read_bytes() for p in folder.iterdir()}
     (tools / "app.py").write_text(APP, encoding="utf-8")
     if os.name == "nt":
@@ -61,10 +72,15 @@ process.exit(spawnSync({json.dumps(sys.executable)}, [{json.dumps(str(tools / "a
                           env=env, capture_output=True, text=True, encoding="utf-8", timeout=300)
     assert done.returncode == 0, done.stderr
     assert "결과를 옮겨 두었습니다" in done.stderr
-    args, seen, said = json.loads(log.read_text(encoding="utf-8"))
+    args, seen, said, pictures = json.loads(log.read_text(encoding="utf-8"))
     sent = json.dumps([args[-1], seen, said], ensure_ascii=False)
     assert args[-2] == "-p" and args[-1].endswith("학생 기록을 요약해 줘")
     assert "python-pptx" in args[args.index("--append-system-prompt") + 1]  # 안내문의 마지막 줄
+    if importlib.util.find_spec("rapidocr"):
+        [(name, stamp)] = pictures.items()  # 원본이 아닌 가린 사본이 놓인다
+        assert "서연" not in name and stamp != hashlib.sha256(before["이서연 쪽지.png"]).hexdigest()
+    else:  # [photo] 없이 깔았다
+        assert not pictures and "이서연 쪽지.png (사진용으로" in done.stderr
     assert len(seen) == 2 and said["decision"] == "block"
     assert not [word for word in ("김민준", "민준", "이서연", "서연", "30201", "30202", "1234-5678") if word in sent]
     assert (folder / "AI 결과/안내문.txt").read_text(encoding="utf-8") == "김민준 학생 안내문"

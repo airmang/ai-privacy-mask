@@ -20,6 +20,14 @@ Apache-2.0([LICENSE](ai_privacy_mask/names/LICENSE)). [Timu-code/hahoe-ko-pii-ne
 
 `figures.txt.gz`(역사 인물 이름 목록)는 [위키데이터](https://www.wikidata.org/)의 구조화 자료([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/deed.ko))에서 이름만 뽑은 것입니다.
 
+## 글자 읽기 모델 (`ai_privacy_mask/ocr`)
+
+Apache-2.0([LICENSE](ai_privacy_mask/ocr/LICENSE)). [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)의 PP-OCR 모델을 [RapidOCR](https://github.com/RapidAI/RapidOCR) v3.10이 onnx로 바꾼 것입니다. 하는 셈은 그대로 두고 빨리 도는 꼴로 다시 적었습니다.
+
+## 글꼴 (`ai_privacy_mask/label.woff2`)
+
+사진에 표시를 적는 [Pretendard](https://github.com/orioncactus/pretendard) SemiBold. SIL Open Font License 1.1([label.LICENSE](ai_privacy_mask/label.LICENSE)).
+
 ## 이름 찾기 시험 (`benchmark`)
 
 지어낸 학교 글과 채점 도구이고 Apache-2.0([LICENSE](rpp/LICENSE))입니다. 글은 AI가 지었습니다.

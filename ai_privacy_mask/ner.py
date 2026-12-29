@@ -178,15 +178,6 @@ class Names:
             starts.setdefault(m[1], []).append(m.start())
         return starts
 
-    @cached_property
-    def alone(self) -> dict[str, list[int]]:
-        """낱말의 첫 글자이면서 이름 같다고 본 자리들을 그 한 글자로 묶는다. '‘이번만’은'의 '은'처럼 닫는 부호 뒤의 것은 조사다."""
-        spots = {}
-        for at in numpy.flatnonzero(self.chances > BLIND).tolist():
-            if "가" <= self.text[at] <= "힣" and not re.match("[가-힣’”」』)\\]]", self.text[max(0, at - 1) : at]):
-                spots.setdefault(self.text[at], []).append(at)
-        return spots
-
     def recall(self, *texts: str, look: bool = False) -> None:
         """글만 더한다. 아는 이름을 부른 꼴이 있는지 볼 때 쓴다. look이면 모델이 글마다 따로 읽고, 아니면 모델에 묻지 않는다."""
         text = "\n".join(texts)
@@ -197,7 +188,6 @@ class Names:
         )
         self.place = numpy.append(self.place, numpy.full(len(text) + 1, -1))  # 어느 자료의 글도 아니다
         self.__dict__.pop("word_starts", None)
-        self.__dict__.pop("alone", None)
         self.seen, self.people = {}, {}
 
     def only(self, source) -> "Names":
