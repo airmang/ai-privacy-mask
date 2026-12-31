@@ -50,6 +50,8 @@ Images inside HWPX and Excel files are blocked from the AI but stay in the maske
 uv tool install --reinstall "ai-privacy-mask[photo]"
 ```
 
+If you installed 0.1.12 or earlier from the GitHub address, update once with `uv tool install --reinstall ai-privacy-mask` (or the photo command above). After that, use `uv tool upgrade ai-privacy-mask`.
+
 What the two apps send to the AI also goes through this tool, so names in your prompts and in command output are checked again before they leave. Connections it cannot route this way, such as Bedrock and Vertex, are refused. It does not mask the apps' own telemetry.
 
 Masked data can still identify people. Using this tool does not by itself make you compliant with privacy law or your institution's rules.

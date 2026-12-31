@@ -32,6 +32,8 @@ uv tool install ai-privacy-mask
 uv tool upgrade ai-privacy-mask   # 업데이트
 ```
 
+0.1.12까지 GitHub 주소로 설치했다면 처음 한 번은 `uv tool install --reinstall ai-privacy-mask`로 업데이트합니다.
+
 사진 속 이름과 번호도 가리려면 `[photo]` 옵션으로 설치합니다. 내려받는 용량이 약 80MB에서 150MB로 늘어납니다. 얼굴과 손글씨, 인식하지 못했거나 잘못 인식한 글자는 가리지 못합니다.
 
 ```bash
