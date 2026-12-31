@@ -58,7 +58,7 @@ Masked data can still identify people. Using this tool does not by itself make y
 
 Issues and pull requests are welcome in English or Korean: names it missed, install problems, support for other languages, fields or agents. **Don't post real personal data.** The scorer and 553 of the 850 test texts are in [benchmark](benchmark). To report a way data leaks out, see [SECURITY.md](SECURITY.md).
 
-The messages between the masker and the AI app are defined separately as [RPP](rpp/README.en.md), a draft protocol, so either side can be swapped.
+The messages between the masker and the AI app are defined separately as [RPP](rpp/README.en.md), a draft protocol, so either side can be swapped. To use only the masker from your own program, run `ai-privacy-mask-guard --home <folder>` as a subprocess; see the [example host](rpp/examples/host.py).
 
 ## License
 

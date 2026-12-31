@@ -90,6 +90,12 @@ ai-privacy-mask ./상담자료 --roster 명단.csv    # 명단을 제공하면 �
 
 마스킹 엔진과 에이전트 사이의 통신은 [RPP](rpp/README.md)(Reversible Pseudonymization Protocol) 규격 초안으로 분리되어 있습니다. JSON-RPC 2.0 표준 입출력으로 다른 에이전트나 앱에 연동할 수 있고, `--guard` 옵션으로 직접 만든 마스킹 엔진을 사용할 수도 있습니다.
 
+자신의 프로그램에서 마스킹 엔진만 사용하려면 설치 후 아래 명령을 하위 프로세스로 실행합니다. 연결하는 코드는 [예제](rpp/examples/host.py)를 참고하세요.
+
+```bash
+ai-privacy-mask-guard --home ./대응표
+```
+
 ## 라이선스
 
 - 본체: [AGPL-3.0](LICENSE)

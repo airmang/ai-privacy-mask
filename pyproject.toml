@@ -44,6 +44,7 @@ Changelog = "https://github.com/airmang/ai-privacy-mask/blob/main/CHANGELOG.md"
 
 [project.scripts]
 ai-privacy-mask = "ai_privacy_mask:main"
+ai-privacy-mask-guard = "ai_privacy_mask:serve"
 
 [dependency-groups]
 dev = ["pytest>=8"]
