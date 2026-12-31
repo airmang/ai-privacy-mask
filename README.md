@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-AI에게 파일을 맡기기 전에 이름, 전화번호, 학번 같은 개인정보를 내 PC에서 가려 주는 터미널 도구입니다. 폴더를 지정하면 개인정보를 `[학생1]`, `[전화1]` 같은 태그로 바꾼 사본을 만들고, 그 사본에서 Claude Code나 Codex를 실행합니다. AI가 만든 결과 파일에서는 태그를 원래 값으로 되돌립니다. 한국 학교 문서를 기준으로 만들었습니다.
+AI에게 파일을 맡기기 전에 이름, 전화번호, 학번 같은 개인정보를 내 PC에서 가려 주는 터미널 도구입니다. 폴더를 지정하면 개인정보를 `[학생1]`, `[전화1]` 같은 태그로 바꾼 사본을 만들고, 그 사본에서 Claude Code나 Codex를 실행합니다. AI가 만든 결과 파일에서는 태그를 원래 값으로 되돌립니다. 한국 학교 문서를 기준으로 만들었습니다. 다른 에이전트에도 연동할 수 있는 공개 규격 초안 [RPP](#다른-에이전트-연동)를 함께 제공합니다.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/before-after-dark.png">
@@ -28,14 +28,16 @@ https://github.com/airmang/ai-privacy-mask/blob/main/INSTALL.md 읽고 설치해
 [uv](https://docs.astral.sh/uv/getting-started/installation/)와 Claude Code(2.1.348 이상) 또는 Codex CLI(0.177.3 이상)가 필요합니다.
 
 ```bash
-uv tool install git+https://github.com/airmang/ai-privacy-mask
+uv tool install ai-privacy-mask
 uv tool upgrade ai-privacy-mask   # 업데이트
 ```
+
+0.1.12까지 GitHub 주소로 설치했다면 처음 한 번은 `uv tool install --reinstall ai-privacy-mask`로 업데이트합니다.
 
 사진 속 이름과 번호도 가리려면 `[photo]` 옵션으로 설치합니다. 내려받는 용량이 약 80MB에서 150MB로 늘어납니다. 얼굴과 손글씨, 인식하지 못했거나 잘못 인식한 글자는 가리지 못합니다.
 
 ```bash
-uv tool install --reinstall "ai-privacy-mask[photo] @ git+https://github.com/airmang/ai-privacy-mask"
+uv tool install --reinstall "ai-privacy-mask[photo]"
 ```
 
 </details>
@@ -90,9 +92,14 @@ ai-privacy-mask ./상담자료 --roster 명단.csv    # 명단을 제공하면 �
 
 마스킹 엔진과 에이전트 사이의 통신은 [RPP](rpp/README.md)(Reversible Pseudonymization Protocol) 규격 초안으로 분리되어 있습니다. JSON-RPC 2.0 표준 입출력으로 다른 에이전트나 앱에 연동할 수 있고, `--guard` 옵션으로 직접 만든 마스킹 엔진을 사용할 수도 있습니다.
 
+자신의 프로그램에서 마스킹 엔진만 사용하려면 설치 후 아래 명령을 하위 프로세스로 실행합니다. 연결하는 코드는 [예제](rpp/examples/host.py)를 참고하세요.
+
+```bash
+ai-privacy-mask-guard --home ./대응표
+```
+
 ## 라이선스
 
-- 본체: [AGPL-3.0](LICENSE)
-- `rpp/`, `benchmark/`: [Apache-2.0](rpp/LICENSE)
-- 모델과 데이터 출처: [NOTICE.md](NOTICE.md)
+- [Apache-2.0](LICENSE) (0.1.12까지는 AGPL-3.0)
+- 포함된 모델, 글꼴, 데이터의 출처와 라이선스: [NOTICE.md](NOTICE.md)
 - 버전별 변경 사항: [CHANGELOG.md](CHANGELOG.md)

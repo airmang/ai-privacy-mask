@@ -47,7 +47,7 @@ YES = {"ㅇ", "응", "네", "예", "ㅇㅇ", "보내", "보내기", "y", "yes"}
 TEXT = {".txt", ".md", ".csv"}
 STUCK = "진짜 이름으로 되돌리지 못했거나 파일이 다른 프로그램에 열려 있어 아직 옮기지 못했습니다"
 STRAYED = "이 대화가 가리개를 거치지 않고 나가 여기서 멈췄습니다. 이 창을 닫고, 회사나 학교가 정한 Claude Code 연결 설정이 있는지 보세요"
-WITH_PHOTOS = 'uv tool install --reinstall "ai-privacy-mask[photo] @ git+https://github.com/airmang/ai-privacy-mask"'
+WITH_PHOTOS = 'uv tool install --reinstall "ai-privacy-mask[photo]"'
 UNSEEN = "(여기서는 보여 주지 않는 그림입니다)"
 WIPED = "(가리지 못해 지운 내용)"
 # 요청에서 글이 아닌 칸

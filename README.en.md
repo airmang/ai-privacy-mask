@@ -2,7 +2,7 @@
 
 [한국어](README.md)
 
-A command-line tool that masks personal data on your own computer before you hand files to Claude Code or Codex. Point it at a folder: it makes a copy with the names, phone numbers, student numbers and other personal data it finds replaced by tags like `[학생1]` (student 1) and `[전화1]` (phone 1), and opens the AI there. In the files the AI produces, it turns the tags back into the real values.
+A command-line tool that masks personal data on your own computer before you hand files to Claude Code or Codex. Point it at a folder: it makes a copy with the names, phone numbers, student numbers and other personal data it finds replaced by tags like `[학생1]` (student 1) and `[전화1]` (phone 1), and opens the AI there. In the files the AI produces, it turns the tags back into the real values. It also includes [RPP](rpp/README.en.md), an open draft protocol for connecting the masker to other agents.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/before-after-dark.png">
@@ -19,7 +19,7 @@ Finding and replacing happens on your computer. Your original files are not chan
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and either Claude Code (2.1.348 or later) or Codex (0.177.3 or later) in your terminal.
 
 ```bash
-uv tool install git+https://github.com/airmang/ai-privacy-mask
+uv tool install ai-privacy-mask
 
 ai-privacy-mask ./records                        # Claude Code
 ai-privacy-mask ./records --app codex            # Codex (not yet tested on Windows)
@@ -47,8 +47,10 @@ It masks names, phone numbers, emails, addresses, birth dates (year only), stude
 Images inside HWPX and Excel files are blocked from the AI but stay in the masked copy, so don't pass the copies on to others.
 
 ```bash
-uv tool install --reinstall "ai-privacy-mask[photo] @ git+https://github.com/airmang/ai-privacy-mask"
+uv tool install --reinstall "ai-privacy-mask[photo]"
 ```
+
+If you installed 0.1.12 or earlier from the GitHub address, update once with `uv tool install --reinstall ai-privacy-mask` (or the photo command above). After that, use `uv tool upgrade ai-privacy-mask`.
 
 What the two apps send to the AI also goes through this tool, so names in your prompts and in command output are checked again before they leave. Connections it cannot route this way, such as Bedrock and Vertex, are refused. It does not mask the apps' own telemetry.
 
@@ -58,8 +60,8 @@ Masked data can still identify people. Using this tool does not by itself make y
 
 Issues and pull requests are welcome in English or Korean: names it missed, install problems, support for other languages, fields or agents. **Don't post real personal data.** The scorer and 553 of the 850 test texts are in [benchmark](benchmark). To report a way data leaks out, see [SECURITY.md](SECURITY.md).
 
-The messages between the masker and the AI app are defined separately as [RPP](rpp/README.en.md), a draft protocol, so either side can be swapped.
+The messages between the masker and the AI app are defined separately as [RPP](rpp/README.en.md), a draft protocol, so either side can be swapped. To use only the masker from your own program, run `ai-privacy-mask-guard --home <folder>` as a subprocess; see the [example host](rpp/examples/host.py).
 
 ## License
 
-[AGPL-3.0](LICENSE). The `rpp` and `benchmark` folders are [Apache-2.0](rpp/LICENSE). Model credits are in [NOTICE.md](NOTICE.md).
+[Apache-2.0](LICENSE) (AGPL-3.0 up to 0.1.12). Credits and licenses for the bundled models and font are in [NOTICE.md](NOTICE.md).

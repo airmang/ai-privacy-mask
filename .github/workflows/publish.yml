@@ -1,0 +1,83 @@
+# main의 버전 번호가 PyPI에 없는 새 번호면, 시험을 통과한 뒤 PyPI에 올리고 GitHub 릴리스를 만든다
+name: publish
+on:
+  push:
+    branches: [main]
+    paths: [pyproject.toml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: publish
+jobs:
+  version:
+    if: github.repository == 'airmang/ai-privacy-mask' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.look.outputs.version }}
+      new: ${{ steps.look.outputs.new }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: look
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          status=$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/ai-privacy-mask/$version/json")
+          case $status in
+            200) new=false ;;
+            404) new=true ;;
+            *) echo "PyPI가 $status 로 답해 멈춥니다"; exit 1 ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+  test:
+    needs: version
+    if: needs.version.outputs.new == 'true'
+    uses: ./.github/workflows/test.yml
+  build:
+    needs: version
+    if: needs.version.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install build twine
+      - run: python -m build
+      - run: twine check --strict dist/*
+      - run: pip install dist/*.whl
+      - run: ai-privacy-mask --help
+        working-directory: /
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+  pypi:
+    needs: [version, test, build]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/ai-privacy-mask/
+    permissions:
+      id-token: write  # 비밀번호 없이 PyPI에 올리는 데 필요하다
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          skip-existing: true  # 올리다 끊기면 실패한 작업만 다시 돌려 나머지를 올린다
+  release:
+    needs: [version, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          awk -v head="## $VERSION" '$0 == head { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > /tmp/notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "$VERSION" --notes-file /tmp/notes.md
