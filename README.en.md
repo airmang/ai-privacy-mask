@@ -6,7 +6,7 @@ Masks personal data on your own computer before you hand files to Claude Code or
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/before-after-dark.png">
-  <img src="docs/images/before-after-light.png" alt="A Korean counselling note. The name and phone number in the original become [학생1] and [전화1] in the copy the AI reads, and turn back into the real values in the file the AI wrote. Made-up data.">
+  <img width="680" src="docs/images/before-after-light.png" alt="A Korean counselling note. The name and phone number in the original become [학생1] and [전화1] in the copy the AI reads, and turn back into the real values in the file the AI wrote. Made-up data.">
 </picture>
 
 Finding and replacing happens entirely on your computer. Your original files are not changed.

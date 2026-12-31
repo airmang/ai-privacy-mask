@@ -6,7 +6,7 @@ AI에게 파일을 맡기기 전에 이름, 전화번호, 학번 같은 개인�
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/before-after-dark.png">
-  <img src="docs/images/before-after-light.png" alt="원본의 김하늘과 010-0000-0000이 AI가 읽는 사본에서는 [학생1]과 [전화1]로 바뀌고, AI가 쓴 글이 내 폴더에 돌아올 때는 다시 김하늘과 010-0000-0000이 된다. 지어낸 자료.">
+  <img width="680" src="docs/images/before-after-light.png" alt="원본의 김하늘과 010-0000-0000이 AI가 읽는 사본에서는 [학생1]과 [전화1]로 바뀌고, AI가 쓴 글이 내 폴더에 돌아올 때는 다시 김하늘과 010-0000-0000이 된다. 지어낸 자료.">
 </picture>
 
 이름과 번호를 찾고 바꾸는 일은 모두 PC 안에서 합니다. 원본 파일은 건드리지 않습니다.
