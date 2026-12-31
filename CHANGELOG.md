@@ -1,5 +1,12 @@
 # 바뀐 점
 
+## 0.1.13
+
+가리는 방식은 `0.1.12`와 같습니다.
+
+- 파이썬 공식 배포처(PyPI)에서 받습니다. 설치 명령이 `uv tool install ai-privacy-mask`로 짧아졌고 git이 없어도 됩니다
+- `0.1.12`까지 GitHub 주소로 설치하셨다면 `uv tool install --reinstall ai-privacy-mask`를 한 번 실행해 주세요. 사진용은 `uv tool install --reinstall "ai-privacy-mask[photo]"`입니다. 그 뒤로는 `uv tool upgrade ai-privacy-mask`로 올립니다
+
 ## 0.1.12
 
 `0.1.11`을 쓰신다면 꼭 올려 주세요.

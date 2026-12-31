@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-AI에게 파일을 맡기기 전에 이름, 전화번호, 학번 같은 개인정보를 내 PC에서 가려 주는 터미널 도구입니다. 폴더를 지정하면 개인정보를 `[학생1]`, `[전화1]` 같은 태그로 바꾼 사본을 만들고, 그 사본에서 Claude Code나 Codex를 실행합니다. AI가 만든 결과 파일에서는 태그를 원래 값으로 되돌립니다. 한국 학교 문서를 기준으로 만들었습니다.
+AI에게 파일을 맡기기 전에 이름, 전화번호, 학번 같은 개인정보를 내 PC에서 가려 주는 터미널 도구입니다. 폴더를 지정하면 개인정보를 `[학생1]`, `[전화1]` 같은 태그로 바꾼 사본을 만들고, 그 사본에서 Claude Code나 Codex를 실행합니다. AI가 만든 결과 파일에서는 태그를 원래 값으로 되돌립니다. 한국 학교 문서를 기준으로 만들었습니다. 다른 에이전트에도 연동할 수 있는 공개 규격 초안 [RPP](#다른-에이전트-연동)를 함께 제공합니다.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/before-after-dark.png">
@@ -28,14 +28,14 @@ https://github.com/airmang/ai-privacy-mask/blob/main/INSTALL.md 읽고 설치해
 [uv](https://docs.astral.sh/uv/getting-started/installation/)와 Claude Code(2.1.348 이상) 또는 Codex CLI(0.177.3 이상)가 필요합니다.
 
 ```bash
-uv tool install git+https://github.com/airmang/ai-privacy-mask
+uv tool install ai-privacy-mask
 uv tool upgrade ai-privacy-mask   # 업데이트
 ```
 
 사진 속 이름과 번호도 가리려면 `[photo]` 옵션으로 설치합니다. 내려받는 용량이 약 80MB에서 150MB로 늘어납니다. 얼굴과 손글씨, 인식하지 못했거나 잘못 인식한 글자는 가리지 못합니다.
 
 ```bash
-uv tool install --reinstall "ai-privacy-mask[photo] @ git+https://github.com/airmang/ai-privacy-mask"
+uv tool install --reinstall "ai-privacy-mask[photo]"
 ```
 
 </details>

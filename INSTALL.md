@@ -31,20 +31,13 @@
 기본 (사진은 AI에게 보내지 않음):
 
 ```bash
-uv tool install git+https://github.com/airmang/ai-privacy-mask
+uv tool install ai-privacy-mask
 ```
 
 사진용:
 
 ```bash
-uv tool install "ai-privacy-mask[photo] @ git+https://github.com/airmang/ai-privacy-mask"
-```
-
-git이 없으면 이렇게 깝니다. 사진용은 둘째 줄입니다.
-
-```bash
-uv tool install https://github.com/airmang/ai-privacy-mask/archive/refs/heads/main.zip
-uv tool install "ai-privacy-mask[photo] @ https://github.com/airmang/ai-privacy-mask/archive/refs/heads/main.zip"
+uv tool install "ai-privacy-mask[photo]"
 ```
 
 이미 깔려 있으면 같은 명령에 `--reinstall`을 붙여 새 판으로 올립니다. 기본과 사진용을 서로 바꿀 때도 같습니다. 몇 분 걸릴 수 있습니다.
