@@ -62,4 +62,4 @@ The messages between the masker and the AI app are defined separately as [RPP](r
 
 ## License
 
-[AGPL-3.0](LICENSE). The `rpp` and `benchmark` folders are [Apache-2.0](rpp/LICENSE). Model credits are in [NOTICE.md](NOTICE.md).
+[Apache-2.0](LICENSE) (AGPL-3.0 up to 0.1.12). Credits and licenses for the bundled models and font are in [NOTICE.md](NOTICE.md).

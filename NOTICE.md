@@ -1,5 +1,7 @@
 # 담은 것의 출처
 
+ai-privacy-mask의 코드는 Apache-2.0([LICENSE](LICENSE))입니다. Copyright 2026 airmang
+
 `ai_privacy_mask/protocol.json`은 RPP 공개 초안 0.3의 메시지 정의이고 Apache-2.0입니다.
 
 ## 이름 찾기 모델 (`ai_privacy_mask/names`)
@@ -30,6 +32,6 @@ Apache-2.0([LICENSE](ai_privacy_mask/ocr/LICENSE)). [PaddleOCR](https://github.c
 
 ## 이름 찾기 시험 (`benchmark`)
 
-지어낸 학교 글과 채점 도구이고 Apache-2.0([LICENSE](rpp/LICENSE))입니다. 글은 AI가 지었습니다.
+지어낸 학교 글과 채점 도구이고 Apache-2.0([LICENSE](LICENSE))입니다. 글은 AI가 지었습니다.
 
 깔 때 함께 내려받는 파이썬 패키지는 이 저장소에 담지 않았고, 저마다의 라이선스를 따릅니다.

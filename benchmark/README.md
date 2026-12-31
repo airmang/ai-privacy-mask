@@ -60,4 +60,4 @@ python benchmark/score.py benchmark/names-ko.jsonl 모델.jsonl --show 20
 
 저희가 남겨 둔 글로 다시 재고 숫자를 답에 적습니다. 남겨 둔 글에서 놓침이나 잘못 가림 한쪽이 뚜렷이 줄고 다른 쪽이 늘지 않으면 넣습니다. 남겨 둔 글도 여러 번 쓰면 닳으므로, 때가 되면 공개하고 새 글을 짓습니다.
 
-`names-ko.jsonl`, `score.py`, `predict.py`는 본체와 달리 [Apache-2.0](../rpp/LICENSE)입니다.
+`names-ko.jsonl`, `score.py`, `predict.py`는 본체와 같이 [Apache-2.0](../LICENSE)입니다.

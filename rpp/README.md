@@ -23,7 +23,7 @@ python examples/host.py
 
 AI 대신 받은 글을 그대로 돌려주는 함수를 붙인 예제입니다. AI가 받은 글과 사람이 보는 답을 나란히 보여 줍니다.
 
-Claude Code나 Codex에서 바로 써 보려면 이 저장소의 [ai-privacy-mask](../README.md)를 까세요. 이 규격을 따르는 한국 학교용 가리개와 두 앱에 붙이는 코드가 함께 들어 있습니다(AGPL-3.0).
+Claude Code나 Codex에서 바로 써 보려면 이 저장소의 [ai-privacy-mask](../README.md)를 까세요. 이 규격을 따르는 한국 학교용 가리개와 두 앱에 붙이는 코드가 함께 들어 있습니다(Apache-2.0).
 
 ```
 uv tool install ai-privacy-mask

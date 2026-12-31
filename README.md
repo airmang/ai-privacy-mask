@@ -98,7 +98,6 @@ ai-privacy-mask-guard --home ./대응표
 
 ## 라이선스
 
-- 본체: [AGPL-3.0](LICENSE)
-- `rpp/`, `benchmark/`: [Apache-2.0](rpp/LICENSE)
-- 모델과 데이터 출처: [NOTICE.md](NOTICE.md)
+- [Apache-2.0](LICENSE) (0.1.12까지는 AGPL-3.0)
+- 포함된 모델, 글꼴, 데이터의 출처와 라이선스: [NOTICE.md](NOTICE.md)
 - 버전별 변경 사항: [CHANGELOG.md](CHANGELOG.md)
