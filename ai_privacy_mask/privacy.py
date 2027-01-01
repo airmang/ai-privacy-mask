@@ -17,7 +17,7 @@ import time
 import zipfile
 from bisect import bisect
 from collections import Counter
-from copy import copy
+from copy import copy, deepcopy
 from datetime import date
 from decimal import Decimal
 from functools import lru_cache
@@ -523,6 +523,12 @@ class Book:
                         parts += [(p["real"], head, real, tail) for head, tail in spots]
                     else:
                         before, after = r"(?<![A-Za-z])", r"(?![A-Za-z])"
+                        # 표의 'Kim, J. Park'은 'Kim, J.'가 아니라 이웃한 칸의 'J. Park'이다
+                        given = p["real"].partition(", ")[2]
+                        if given and (
+                            next_to := [n[len(given) :] for n in self._real if n.startswith((given + " ", given + "-"))]
+                        ):
+                            after += f"(?!(?:{'|'.join(map(re.escape, next_to))})(?![A-Za-z]))"
                         # 벌려 적은 '이 안'과 '이 서연'을 '학생이 안내문'과 '민준이 서연이를'에서 찾지 않는다
                         if _surname(p["real"]) and re.fullmatch(r"[가-힣]\s+[가-힣]{1,2}", p["real"]):
                             before, after = "(?<![가-힣])", AFTER if len(p["real"].split()[1]) == 1 else ""
@@ -770,6 +776,7 @@ class Book:
                 and not p.get("given")
                 and " " in p["real"]
                 and len(p["real"].split()[0]) >= 2
+                and p["real"].split()[0][-1] != ","  # 'Carter, Emily'의 앞말은 성이다
                 and _surname(p["real"].split()[0]) != len(p["real"].split()[0])
             ):
                 owners.setdefault(p["real"].split()[0], []).append(p)
@@ -1483,7 +1490,12 @@ def _find_variants(book, texts):
 
 
 def _questions(book: Book, names: ner.Names, titles: set[str] = frozenset()) -> list[dict]:
-    """찾을 때 읽은 글에서 가리지 않은 자리만 보고, 같은 말은 한 번만 묻는다. 파일 이름(titles) 속의 말은 낱말 끝까지 묻는다. "명렬"이 아니라 "명렬표"가 이름이 아니라고 답해야 "김민"이 "김민준"까지 풀지 않는다."""
+    text, asked = _asked(book, names, titles)
+    return [{"word": word, "context": text[max(0, at - 24) : at + len(word) + 24]} for word, at, _ in asked]
+
+
+def _asked(book: Book, names: ner.Names, titles: set[str]) -> tuple[str, list[tuple[str, int, float]]]:
+    """(가린 자리를 •로 바꾼 글, [(물을 말, 자리, 이름 같은 정도)]). 찾을 때 읽은 글에서 가리지 않은 자리만 보고, 같은 말은 한 번만 묻는다. 파일 이름(titles) 속의 말은 낱말 끝까지 묻는다. "명렬"이 아니라 "명렬표"가 이름이 아니라고 답해야 "김민"이 "김민준"까지 풀지 않는다."""
     spans = book.spans(names.text)
     left = list(names.text)
     for a, b in spans:
@@ -1500,11 +1512,28 @@ def _questions(book: Book, names: ner.Names, titles: set[str] = frozenset()) -> 
         if not re.search(r"\d", word) and (at := text.find(word)) >= 0:
             found.setdefault(word, at)
     missed = _missed(names, text, found)
-    return [
-        {"word": word, "context": text[max(0, at - 24) : at + len(word) + 24]}
+    return text, [
+        (word, at, 1.0 if word in missed else names.chance(word))
         for word, at in (found | missed).items()
         if (word in missed or 2 <= len(word) <= 40) and word not in book.keep and word not in book.short
     ]
+
+
+def doubts(book: Book, title: str, lines: list[str], grids: list[list[list]]) -> tuple[list[dict], set[str]]:
+    """가린 사본 하나에 남은, 이름일 수 있는 말과 그 줄, 그리고 사본에 든 표시. 줄은 사본에 적힌 그대로(가린 글)다.
+    이름 옆의 말까지 읽어야 가릴 수 있어 되돌린 글을 읽는다. 여기서 새로 찾은 짝은 이름표에 적지 않고 물을 말로만 준다."""
+    marks = {
+        m[0] for m in SHOWN.finditer("\n".join([title, *lines, *(str(v) for g in grids for row in g for v in row)]))
+    }
+    back = lambda v: book.unmask(v) if isinstance(v, str) else v
+    texts = [title.replace("_", " "), *lines]
+    names = find(deepcopy(book), [*map(back, texts)], [[[*map(back, row)] for row in grid] for grid in grids])
+    out, rows = [], "\n".join(texts).count("\n") + 1  # 표의 칸은 글 뒤에 이어 적혀 몇째 줄인지 모른다
+    for word, at, chance in _asked(book, names, frozenset())[1]:
+        line = names.text[names.text.rfind("\n", 0, at) + 1 : (names.text + "\n").find("\n", at)]
+        row = names.text.count("\n", 0, at)
+        out.append({"word": word, "line": book.mask(line), "chance": chance, "at": row if row < rows else None})
+    return out, marks & book._fake.keys()
 
 
 def _missed(names: ner.Names, text: str, asked) -> dict[str, int]:

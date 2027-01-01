@@ -2,7 +2,7 @@
 
     uv run --project app/engine python aegis/attach/run.py <폴더> [--app claude|codex] [--roster 명단.csv] [-- 앱에 넘길 것]
 
-가리는 일은 모두 room.py가 한다. 여기에는 앱마다 다른 것만 둔다.
+AI 앱 없이 사본만 만들고 되돌리는 명령(copy, restore, forget)은 hand.py에 있다. 가리는 일은 모두 room.py가 한다. 여기에는 앱마다 다른 것만 둔다.
 """
 
 import argparse
@@ -27,6 +27,8 @@ import tomllib
 from urllib.error import HTTPError
 from urllib.request import HTTPSHandler, Request, build_opener
 
+from card import Card, Unasked, message, stream
+import hand
 from room import GUARD, STUCK, Fault, Gone, Room
 
 EVENTS = {"UserPromptSubmit": 120, "PreToolUse": 30, "PostToolUse": 300, "Stop": 300}  # 기다리는 초
@@ -160,9 +162,12 @@ def claude(room, url, rest):
     }
     hooks["UserPromptSubmit"][0]["hooks"][0]["statusMessage"] = "이름을 가리는 중"
     room.passed = False
+    room.past = Card(room)  # 창에서 묻고 답한 것은 -p로 이어 열 때도 뺀다
     room.quiet = bool({"-p", "--print"} & set(rest))
     if not room.quiet:  # 창에서는 막힌 말이 입력칸에 되돌아와 ㅇ만 치기 어렵다. 가린 말을 훅이 따로 보낸다
         room.direct = True
+        if "review" in room.features:
+            room.card = room.past
         hooks["UserPromptSubmit"][0]["hooks"].append(
             {
                 "type": "command",
@@ -236,6 +241,11 @@ def serve(room, token, shape, way):
         def log_message(self, *args):
             pass
 
+        def do_HEAD(self):  # Claude Code가 켜지며 이 길이 열렸는지 본다. 우리 문을 쓴다는 뜻이기도 하다
+            if room.card:
+                room.card.near = True
+            self.reply(200, {})
+
         def do_GET(self):
             if self.headers.get("upgrade"):  # 웹소켓은 살피지 못한다. Codex는 이 답을 받으면 보통 요청으로 보낸다
                 self.protocol_version = "HTTP/1.1"  # 1.0으로 답하면 몇 초 동안 다시 걸어 본다
@@ -247,15 +257,41 @@ def serve(room, token, shape, way):
             try:
                 if room.smooth:
                     room.passed = True  # Codex는 창을 열 때 쓸 수 있는 AI의 목록부터 묻는다
-                if body:
+                while body:
                     with room.lock:
                         if room.smooth or self.path.startswith("/v1/messages"):
                             room.passed = True
-                            body = json.dumps(room.gate(json.loads(body)), ensure_ascii=False).encode()
+                            made = room.gate(room.past.strip(json.loads(body)) if room.past else json.loads(body))
+                            if ask := room.card and room.card.turn(made, "count_tokens" in self.path):
+                                if ask == "wait":
+                                    pass
+                                elif made.get("stream"):
+                                    return self.reply(200, stream(message(made.get("model"), ask)), "text/event-stream")
+                                else:
+                                    return self.reply(200, message(made.get("model"), ask))
+                            else:
+                                body = json.dumps(made, ensure_ascii=False).encode()
                         elif room.broken or room.left_in(
                             json.loads(body), every=True
                         ):  # 사용 기록처럼 AI에 묻는 것이 아닌 요청
                             return self.reply(400, {})
+                        else:
+                            ask = None
+                    if not ask:
+                        break
+                    if not room.card.waiting(self.left):  # 잠그지 않고 기다려야 카드의 답이 들어온다
+                        raise Unasked
+            except Unasked:
+                return self.reply(
+                    400,
+                    {
+                        "type": "error",
+                        "error": {
+                            "type": "invalid_request_error",
+                            "message": "가린 이름을 아직 확인하지 않아 보내지 않았습니다. 할 말을 먼저 치고 확인 카드에 답해 주세요.",
+                        },
+                    },
+                )
             except Exception as error:
                 print(f"가리개 오류: {type(error).__name__}", file=sys.stderr)
                 return self.reply(
@@ -316,13 +352,14 @@ def serve(room, token, shape, way):
             except OSError:
                 return True
 
-        def reply(self, code, data):
-            raw = json.dumps(data, ensure_ascii=False).encode()
+        def reply(self, code, data, kind="application/json"):
+            raw = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode()
             self.send_response(code)
-            self.send_header("content-type", "application/json")
+            self.send_header("content-type", kind)
             self.send_header("content-length", str(len(raw)))
             self.end_headers()
-            self.wfile.write(raw)
+            if self.command != "HEAD":
+                self.wfile.write(raw)
 
     class Server(ThreadingHTTPServer):
         allow_reuse_address = os.name != "nt"  # 윈도에서는 이 값이 같은 문을 둘이 여는 것을 허락한다
@@ -366,6 +403,8 @@ def edition():
 
 def main():
     argv = sys.argv[1:]
+    if argv[:1] and argv[0] in hand.COMMANDS and argv[1:] and argv[1] != "--":  # 이름이 copy인 폴더는 그대로 연다
+        return hand.main(argv)
     at = argv.index("--") if "--" in argv else len(argv)
     rest = argv[at + 1 :]
     parser = argparse.ArgumentParser(
@@ -376,6 +415,7 @@ def main():
   ai-privacy-mask 상담자료 --roster 명단.csv     명단의 이름까지 가리고 Claude Code를 엽니다
   ai-privacy-mask 상담자료 --app codex           Codex를 엽니다
   ai-privacy-mask 상담자료 -- --continue         지난 대화를 이어 엽니다
+  ai-privacy-mask copy 상담자료                  AI 앱 없이 가린 사본만 만듭니다
 
 놓치는 이름이 있을 수 있습니다: https://github.com/airmang/ai-privacy-mask#readme""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -510,7 +550,7 @@ def main():
     if args.app == "claude" and not {"-p", "--print"} & set(rest):
         print(
             f"이 폴더를 믿느냐고 물으면 Yes를 고르세요. 가린 사본이 있는 곳입니다: {room.work}\n"
-            "이름이 든 말을 치면 blocked라고 나옵니다. 오류가 아니라 가린 글로 바꿔 보냈다는 뜻입니다.",
+            "AI에 보내기 전에 가린 이름을 카드로 보여 드립니다. '이대로 보내기'를 골라야 나갑니다.",
             file=sys.stderr,
         )
     url = f"http://127.0.0.1:{server.server_port}/"
@@ -576,6 +616,7 @@ def main():
                     file=sys.stderr,
                 )
         server.shutdown()
+        room.close_view()
         room.guard.close()
     sys.exit(code or int(lost))  # 앱이 잘 끝났어도 가리지 못했거나 옮기지 못한 결과가 있으면 실패로 알린다
 

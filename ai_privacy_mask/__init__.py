@@ -17,3 +17,17 @@ def serve():
     import guard
 
     guard.main()
+
+
+def _hand(name):
+    def call(*args, **more):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import hand
+
+        return getattr(hand, name)(*args, **more)
+
+    return call
+
+
+# 다른 파이썬 프로그램에서 부르는 함수. 하는 일은 hand.py에 적혀 있다
+copy, restore, forget = map(_hand, ("copy", "restore", "forget"))

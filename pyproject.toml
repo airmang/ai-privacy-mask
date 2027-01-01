@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ai-privacy-mask"
-version = "0.1.14"
+version = "0.2.0"
 description = "폴더의 개인정보를 가린 채 Claude Code나 Codex를 여는 명령"
 dynamic = ["readme"]
 license = "Apache-2.0 AND OFL-1.1"  # OFL은 함께 담은 글꼴 label.woff2
