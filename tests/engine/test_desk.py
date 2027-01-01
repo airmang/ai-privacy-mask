@@ -1,7 +1,10 @@
 """Claude 데스크톱 앱에서 쓰는 길. 앱의 확장(mod)이 하는 물음을 차례대로 보내, 문이 내주는 것을 본다."""
 
 import json
+import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import threading
 from urllib.error import HTTPError
@@ -222,3 +225,21 @@ def test_카드_위의_안내를_앱이_따로_옮겨_적어도_그_말을_가�
     app.fetch(messages=told, tools=[])
     assert "소리" not in real()
     assert "**소리**" not in str(app.room.past.strip({"messages": told}))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Ctrl+C를 흉내 낼 수 없다")
+def test_CtrlC로_닫으면_남은_결과를_옮기고_조용히_끝난다(tmp_path):
+    (tmp_path / "자료").mkdir()
+    (tmp_path / "자료/기록.txt").write_text("홍가온 학생은 수학을 어려워함.", encoding="utf-8")
+    run = [sys.executable, Path(desk.__file__).with_name("run.py"), tmp_path / "자료", "--home", tmp_path / "집"]
+    app = subprocess.Popen(
+        [*run, "--app", "claude-desktop"], stderr=subprocess.PIPE, text=True, encoding="utf-8", start_new_session=True
+    )
+    while "Ctrl+C" not in app.stderr.readline():
+        assert app.poll() is None
+    work = next((tmp_path / "집/rooms").glob("*/work"))
+    (work / "안내.txt").write_text("[학생1] 안내", encoding="utf-8")
+    os.killpg(app.pid, signal.SIGINT)  # 터미널은 같은 창의 프로그램 모두에 보낸다
+    said = app.communicate(timeout=60)[1]
+    assert "Traceback" not in said and app.returncode == 0
+    assert (tmp_path / "자료/AI 결과/안내.txt").read_text(encoding="utf-8") == "홍가온 안내"

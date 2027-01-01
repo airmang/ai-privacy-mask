@@ -128,7 +128,14 @@ class Guard:
 
     def __init__(self, command):
         self.process = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8"
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            # 창에서 친 Ctrl+C에 가리개가 먼저 꺼지면 남은 결과를 옮기지 못한다. 우리가 끝나면 함께 끝난다
+            start_new_session=os.name != "nt",
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
         )
         self.count = 0
 
