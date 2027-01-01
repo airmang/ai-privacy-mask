@@ -52,7 +52,10 @@ def opened(source, home, pick=None):
     server = os.environ.pop("SCHOOL_LLM_URL", None)  # 학교 AI 서버에도 묻지 않고 이 PC 안에서만 한다
     try:
         try:  # 같은 이름표를 둘이 한꺼번에 고치지 않게 한다
+            if os.name != "nt":  # 다른 폴더가 방금 쓰고 닫은 자리도 연다. 쓰고 있는 자리는 열리지 않는다
+                door.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             door.bind(("127.0.0.1", door_of(scope_of(f"{home}\n{folder}\n사본"))))
+            door.listen()
         except OSError:
             raise Fault("이 폴더의 사본을 다른 창에서 다루고 있습니다. 끝난 뒤에 다시 하세요.") from None
         book = engine("guard").Guard(home / "guard").book(scope_of(folder))

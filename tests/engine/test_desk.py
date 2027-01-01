@@ -73,6 +73,7 @@ def app(tmp_path):
     app = App(tmp_path / "자료", tmp_path / "집")
     yield app
     app.server.shutdown()
+    app.server.server_close()
     app.room.guard.close()
 
 
@@ -147,6 +148,7 @@ def test_터미널로_연_문은_앱이_묻는_것을_받지_않는다(tmp_path)
         build_opener(ProxyHandler({})).open(ask)
     assert error.value.code == 404 and not sent
     server.shutdown()
+    server.server_close()
     room.guard.close()
 
 

@@ -277,3 +277,11 @@ def test_이름표를_지우다_막혀도_다시_지울_수_있다(tmp_path, fol
 def test_폴더의_문은_다른_프로그램이_바깥에_걸_때_쓰는_자리를_피한다():
     """운영체제는 나가는 연결에 32768번(윈도와 맥은 49152번)부터 쓴다. 겹치면 열려 있지 않은 폴더를 열려 있다고 한다."""
     assert all(20000 <= door_of(scope_of(str(n))) < 32768 for n in range(5000))
+
+
+def test_같은_폴더의_사본을_둘이_한꺼번에_다루지_않는다(tmp_path, folder):
+    with hand.opened(folder, tmp_path / "home", lambda rel: True):
+        with pytest.raises(Fault, match="다른 창"), hand.opened(folder, tmp_path / "home", lambda rel: True):
+            pass
+    with hand.opened(folder, tmp_path / "home", lambda rel: True):
+        pass
