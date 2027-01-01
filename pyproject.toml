@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ai-privacy-mask"
-version = "0.1.13"
+version = "0.1.14"
 description = "폴더의 개인정보를 가린 채 Claude Code나 Codex를 여는 명령"
 dynamic = ["readme"]
 license = "Apache-2.0 AND OFL-1.1"  # OFL은 함께 담은 글꼴 label.woff2
@@ -14,9 +14,17 @@ keywords = ["privacy", "pseudonymization", "pii", "korean", "claude-code", "code
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
+    "Intended Audience :: Education",
     "Natural Language :: Korean",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Security",
+    "Topic :: Text Processing :: Linguistic",
 ]
 dependencies = [
     "jsonschema>=4.18",
@@ -66,3 +74,9 @@ replacement = '**중요**'
 
 [tool.hatch.build.targets.wheel]
 packages = ["ai_privacy_mask"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+[tool.ruff.lint]
+select = ["E9", "F"]

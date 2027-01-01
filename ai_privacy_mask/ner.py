@@ -13,6 +13,7 @@ import numpy
 HERE = Path(__file__).parent / "names"
 BEGIN, INSIDE = 31, 32  # B-NAME, I-NAME
 BLIND = 0.5  # 모델이 읽지 못한 글자는 이름인지 모른다
+LATIN = dict(zip("đĐıøØłŁ", "dDioOlL"))  # NFD로 풀리지 않는 로마자
 # '결 석 신 고 서'처럼 한 글자씩 띄어 쓴 짧은 말
 LOOSE = re.compile("(?<![가-힣])[가-힣](?:[ \u00a0]{1,3}[가-힣]){2,11}(?![ \u00a0]{0,3}[가-힣])")
 SIZE, STEP = 256, 192  # 한 번에 보는 토큰 수와 옮겨 가는 폭. 겹친 만큼 두 번 재므로 앞뒤 문맥이 될 만큼만 겹친다
@@ -49,9 +50,12 @@ def _model():
 
 @lru_cache(None)
 def _plain(c: str) -> str:
-    """모델이 모르는 글자는 받침을 떼어 읽힌다. '뺍니다'처럼 모르는 글자가 하나만 있어도 낱말이 통째로 [UNK]가 되어 이름인지 알 수 없다."""
-    if not "가" <= c <= "힣" or _model()[0].token_to_id("##" + c) is not None:
+    """모델이 모르는 글자는 받침이나 로마자의 부호를 떼어 읽힌다. '뺍니다'나 'Nguyễn'처럼 모르는 글자가 하나만 있어도 낱말이 통째로 [UNK]가 되어 이름인지 알 수 없다."""
+    if c.isascii() or not c.isalpha() or _model()[0].token_to_id("##" + c) is not None:
         return c
+    if not "가" <= c <= "힣":
+        base = LATIN.get(c, unicodedata.normalize("NFD", c)[0])
+        return base if base.isascii() else c
     return chr(ord(c) - (ord(c) - ord("가")) % 28)
 
 
@@ -111,6 +115,7 @@ class Names:
         self.text = "\n".join(texts)
         self.chances = numpy.full(len(self.text), -1.0)
         self.seen = {}  # 말마다 한 번 본 chance. 표에는 같은 이름이 줄마다 나온다
+        self.pairs = {}  # 이웃한 두 글자마다 나온 자리. only의 사본도 함께 쓴다
         self.people = {}  # 말마다 이 글에서 사람을 부르는 말인지. privacy._person_somewhere가 적는다
         self.cells = []  # 표의 칸마다 (시작 자리, 표, 몇째 열). privacy.find가 적는다
         self.places = []  # 표에서 읽은 지명. privacy.find가 적는다
@@ -188,6 +193,7 @@ class Names:
         )
         self.place = numpy.append(self.place, numpy.full(len(text) + 1, -1))  # 어느 자료의 글도 아니다
         self.__dict__.pop("word_starts", None)
+        self.pairs = {}
         self.seen, self.people = {}, {}
 
     def only(self, source) -> "Names":
@@ -217,6 +223,12 @@ class Names:
         return self.seen[word]
 
     def _spots(self, word: str):
+        if len(word) > 1:  # 말이 많은 명단에서 말마다 글 전체를 훑지 않는다
+            if not self.pairs:
+                for at, pair in enumerate(map("".join, zip(self.text, self.text[1:]))):
+                    self.pairs.setdefault(pair, []).append(at)
+            yield from (at for at in self.pairs.get(word[:2], ()) if self.text.startswith(word, at))
+            return
         at = self.text.find(word) if word else -1
         while at >= 0:
             yield at

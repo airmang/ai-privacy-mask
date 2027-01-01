@@ -2,8 +2,10 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass
 import hashlib
+from importlib.util import find_spec
 import json
 from pathlib import Path
 import shutil
@@ -113,6 +115,7 @@ class Guard:
         self.opened = set()
         self.drafts = {}
         self.books = {}
+        self.titles = {}  # 범위마다 다음 mask에서만 쓰는, 자료 이름에서 이름이 아니라고 한 말
 
     def accepts(self, path):
         return path.suffix.lower() in privacy.READABLE
@@ -134,7 +137,10 @@ class Guard:
 
     def settings(self, scope=None):
         path = self.folder(scope) / "teach.json"
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        made = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if "hide" in made:  # 0.1.13까지는 받은 대로 적어 두었다
+            made["hide"] = [privacy.compose(word) for word in made["hide"]]
+        return made
 
     def discard(self, scope):
         if draft := self.drafts.pop(scope, None):
@@ -171,6 +177,10 @@ class Guard:
                 "formats": sorted(privacy.READABLE),
             }
         self.home.mkdir(parents=True, exist_ok=True)
+        with suppress(
+            OSError
+        ):  # 이름표에 진짜 이름이 있어 이 PC의 다른 사용자가 읽지 못하게 한다. 윈도는 사용자 폴더가 막는다
+            self.home.chmod(0o700)
         scope = p.get("scope")
         folder = self.folder(scope)
         if method == "scope/open":
@@ -285,8 +295,9 @@ class Guard:
                     raise Fault(-32602)
                 if not Path(path).is_file():
                     raise Fault(-32009)
-                # 닫힌 범위에도 적용한다. CSV 등 원본 명단은 sweep이 읽는 꼴로만 잠시 변환한다.
-                books = list((self.home / "scopes").glob("*/book.json"))
+                # 모든 범위의 명단이면 닫힌 범위에도 적용한다. 한 범위의 명단은 다른 범위에서 푼 말을 건드리지 않는다.
+                # CSV 등 원본 명단은 sweep이 읽는 꼴로만 잠시 변환한다.
+                books = [self.book(scope)] if scope else list((self.home / "scopes").glob("*/book.json"))
                 if Path(path).suffix.lower() == ".json":
                     roster.sweep(books, path)
                 else:
@@ -399,6 +410,7 @@ class Guard:
                     roster=path,
                     marked=p.get("marked", False),
                     hints=p.get("hints"),
+                    titles=self.titles.pop(scope, []),
                 )
             self.masked(scope, out)
             checked = privacy.Book(book)
@@ -436,7 +448,8 @@ class Guard:
 
     def check(self, scope, p):
         books = [privacy.Book(self.book(scope)), *(privacy.Book.other(self.book(name)) for name in p.get("known", []))]
-        left = [key for key, text in p.get("texts", {}).items() if any(b.mask(text) != text for b in books)]
+        texts = {key: privacy.compose(text) for key, text in p.get("texts", {}).items()}
+        left = [key for key, text in texts.items() if any(b.mask(text) != text for b in books)]
         for file in p.get("files", []):
             path = Path(file["path"])
             lines, grids = privacy.extract(path)
@@ -476,9 +489,13 @@ class Guard:
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--home", required=True, type=Path)
-    parser.add_argument("--athena-root", type=Path)
+    parser = argparse.ArgumentParser(
+        description="표준 입출력으로 RPP 메시지(한 줄에 JSON 하나)를 주고받으며 이름과 번호를 가리고 되돌립니다."
+    )
+    parser.add_argument("--home", required=True, type=Path, help="이름표를 두는 폴더. 진짜 이름이 들어 있습니다")
+    if find_spec("athena_guard"):  # 아테나 앱에 든 가리개만 받는다
+        parser.add_argument("--athena-root", type=Path, help=argparse.SUPPRESS)
+    parser.set_defaults(athena_root=None)
     args = parser.parse_args()
     if args.athena_root:
         sys.modules["guard"] = sys.modules[__name__]

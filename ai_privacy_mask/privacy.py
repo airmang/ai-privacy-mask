@@ -30,6 +30,7 @@ from unicodedata import normalize
 from urllib.parse import quote, unquote
 from uuid import uuid4
 
+os.environ["HWPX_NO_UPDATE_CHECK"] = "1"  # 새 판이 나왔는지 인터넷에 묻는 것을 막는다. 부르기 전에 적어야 한다
 from hwpx import HwpxDocument
 from hwpx_automation.office.compliance.pii import detect_pii
 from openpyxl.styles.numbers import is_date_format
@@ -42,7 +43,8 @@ import local
 import ner
 from edit import EditError, _nodes, _replace, _wrapper, _wrappers
 import slides
-from spots import beside, own_text
+import torn
+from spots import _MARKS, _characters, beside, own_text, paragraphs
 import word as docx
 
 WEB, CODE = {".html", ".htm", ".svg", ".xml"}, {".py", ".js", ".ts", ".css"}
@@ -97,7 +99,7 @@ FAMILY = r"보호자|학부모|어머니|아버지|모친|부친|친권자"
 STRICT = re.compile(
     r"^(?:성명|이름|학생명|학생성명|학생이름|교사명|교사성명|보호자명|보호자성명|보호자이름|보호자성함|학부모명|학부모성명|학부모성함|성함|학생성함|피해학생|가해학생|관련학생|목격학생|신고학생|대상학생|수상자|내담자|참가자명?)$"
 )
-LOOSE = re.compile(
+ROLE_HEAD = re.compile(
     r"^(?:신고자|담임|담임교사|담당|담당자|담당교사|작성자|상담자|상담교사|지도교사|인솔교사|인솔자|보호자|학부모|학생)$"
 )
 # 비밀번호라고 적은 말. '**비밀번호:** '나 '"password": '처럼 꾸미는 부호가 낄 수 있다
@@ -145,6 +147,13 @@ NAME_HEAD = re.compile(
 # 사람의 이름만 적는 열. '맡은 학생'처럼 꾸미는 말이 앞에 붙어도 본다
 NAME_COLUMN = re.compile(r"(?:학생명?|이름|성명|성함)$")
 THING = re.compile(r"학교|기관|단체|행사|책|도서|과목|강좌|동아리|^상이름")  # 사람이 아닌 것의 이름
+
+
+def _person_head(key: str) -> bool:
+    """사람의 이름을 적는 칸의 제목인지"""
+    return bool(STRICT.match(key) or ROLE_HEAD.match(key) or NAME_HEAD.search(key) and not THING.search(key))
+
+
 _ID = r"(?!20\d\d(?:\s?학?년|\.\s?\d{1,2}\.))\d{4,12}(?!\d|[개명])"  # 2026학년도, 2026. 3. 2., 1000개는 번호가 아니다
 _AREA = r"(?:(?:[가-힣]{2,8}(?:특별시|광역시|특별자치시|특별자치도|도|시)|서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)\s+)?"
 # 번지 뒤의 건물과 동, 호
@@ -204,6 +213,8 @@ PATTERNS = [
         ),
     ),
 ]
+# 줄바꿈이나 탭에 걸쳐 적힌 것을 이어 볼 번호(torn.py)
+LONG = [rule for kind, rule in PATTERNS if kind in ("전화", "주민번호")]
 # 생년월일에서 가릴 해. 달과 날은 보내야 AI가 생일표를 만든다(선생님 결정 2026-12-26). 날짜 말고 다른 글이 든 값은
 # 통째로 가린다. 다섯 자리 수는 앞의 0이 빠진 090304인지 엑셀이 날짜를 세는 40304인지 가를 수 없고, 요일은 해를 알려
 # 주어 그것도 통째로 가린다.
@@ -222,7 +233,7 @@ BIRTH = re.compile(
 _LABELS = "교사 학생 담임 보호자 학부모 작성자 작성 상담자 담당자 담당 신고자 성명 이름 선생님 어머니 아버지".split()
 # 이름표 바로 뒤. 성이 없는 이름은 아래 LABEL이 받지 않아 모델이 본다
 LABELED = re.compile(rf"(?:{'|'.join(_LABELS)})명?\s?[:：]\s?$")
-LABEL = re.compile("(?:" + "|".join(_LABELS) + r")\s?[:：]\s?([가-힣]{2,4})(?=\s*(?:$|[,/(|·]|학생|교사|선생))")
+LABEL = re.compile("(?:" + "|".join(_LABELS) + r")\s?[:：]\s?([가-힣]{2,4})(?=\s*(?:$|[,/(|·]|학생|교사|선생))", re.M)
 # 서식에는 '성 명 홍 길 동'처럼 이름표와 이름을 한 글자씩 띄어 적는다. '보 호 자 성 명'은 이름표 둘이 이어진 것이라
 # 통째로 건너뛴다
 _GAP = "[^\\S\n]"
@@ -268,11 +279,11 @@ JOSA = [
 ]
 # 짧은 이름은 앞이 BEFORE이고 뒤가 AFTER인 자리에서만 바꾼다
 BEFORE = r"(?:(?<![가-힣])|" + "|".join(f"(?<={w})" for w in TITLES) + ")"
-AFTER = r"(?=(?:임(?![가-힣])|쌤|샘|선생님|학생|어머니|아버지|하고(?![가-힣])|입니다|이며|이고|이라|이?(?:는|가|를|와|랑|도|의|에게|한테|만|야|네|보다|처럼|까지|부터)|[은을과]|이|아|께|,|\.|·|\s|$|[^가-힣]))"
+AFTER = r"(?=(?:임(?![가-힣])|쌤|샘|선생님|학생|어머니|아버지|하고(?![가-힣])|입니다|이며|이고|이라|라[고는며]|이에요|예요|으?로(?![가-힣]|\s?\d)|이?(?:는|가|를|와|랑|도|의|에게|한테|만|야|네|보다|처럼|까지|부터)|[은을과]|이|아|께|,|\.|·|\s|$|[^가-힣]))"
 WHOLE = re.compile(BEFORE), re.compile(AFTER)
 CELL = r'(?:(?<![^,\t|\r\n"<>])|(?<=\| ))', r'(?= ?[,\t|\r\n"<>]|\Z)'  # 칸에 홀로 적힌 말
 SENSITIVE = re.compile(
-    r"학교폭력|학폭|가해\s?학생|피해\s?학생|상담|자해|자살|우울|ADHD|진단서|병명|투약|지병|정신과|건강기록|특수교육대상|가정폭력|이혼|사별|조손|한부모|가정\s?형편|아동학대|알레르기|알러지|천식|질환|복용|보건\s?기록|수급자|차상위|교육급여|장애(?:인|학생|등급|진단)|가출|임신",
+    r"학교폭력|학폭|가해\s?학생|피해\s?학생|상담|(?<![가-힣])자해|자살|우울|ADHD|진단서|병명|투약|지병|정신과|건강기록|특수교육대상|가정폭력|이혼|(?<![가-힣])사별|조손|한부모|가정\s?형편|아동학대|알레르기|알러지|천식|질환|복용|보건\s?기록|수급자|차상위|교육급여|장애(?:인|학생|등급|진단)|가출|임신",
     re.I,
 )
 
@@ -286,6 +297,11 @@ def _surname(word: str) -> int:
 
 def _looks_name(word: str) -> bool:
     return bool(re.fullmatch(r"[가-힣]{2,4}", word)) and 0 < _surname(word) < len(word) and word not in NOT_NAMES
+
+
+def _closed(letter: str) -> bool:
+    """받침이 있는지"""
+    return (ord(letter) - ord("가")) % 28 > 0
 
 
 def _common(word: str, among=None) -> bool:
@@ -306,13 +322,27 @@ def _figures() -> str:
     return gzip.decompress((ner.HERE / "figures.txt.gz").read_bytes()).decode()
 
 
+APART = "띄어 적기도 하는 이름"
+
+
+def _apart(names: list[tuple[str, str]]) -> str:
+    """(성, 이름)들을 '김민준'과 '김 민준'으로 찾는 규칙. '김민준이 서연이를'의 '이 서연'은 앞말의 끝과 이름이라 띄어 적은 것은 앞을 본다. 석 자부터인 이름만 받으므로 붙여 적은 것과 띄어 적은 것은 같은 자리에서 함께 맞지 않아, 따로 모아 적어도 차례가 달라지지 않는다."""
+    spaced = (
+        f"{last}[ \u00a0](?:{'|'.join(name for _, name in group)})"
+        for last, group in groupby(names, lambda name: name[0])
+    )
+    return f"{'|'.join(map(''.join, names))}|(?<![가-힣])(?:{'|'.join(spaced)})"
+
+
 def _branches(parts: list[tuple[str, str, str, str]], depth: int = 1) -> str:
     """긴 것부터 놓은 (원래 값, 앞에서 볼 것, 규칙, 뒤에서 볼 것)을 첫 글자가 같은 것끼리 묶는다. 묶지 않으면 글자마다 수천 개를 다 대 본다."""
     # 한글 이름은 성과 이름 사이를 띄기도 해서 첫 글자로만 묶는다
     if len(parts) < 8 or depth > 1 and "가" <= parts[0][0][0] <= "힣":
         # 앞뒤에서 볼 것이 같은 이웃은 한 번만 적는다. 이름마다 AFTER를 되풀이하면 규칙을 만드는 데만 몇 초가 걸린다
         return "|".join(
-            f"{before}(?:{'|'.join(part[2] for part in group)}){after}"
+            _apart([part[2] for part in group])
+            if before == APART
+            else f"{before}(?:{'|'.join(part[2] for part in group)}){after}"
             for (before, after), group in groupby(parts, lambda part: (part[1], part[3]))
         )
     groups: dict[str, list] = {}
@@ -377,6 +407,7 @@ class Book:
         self.keep: list[str] = []
         self.short: set[str] = set()  # keep에 둔 사람의 성을 뗀 이름. 보낼 때마다 다시 정한다
         self.seen: list[str] = []
+        self.stray: list[str] = []  # AI가 지어낸 표시. 답에 남아 있어, 뒤에 찾은 사람에게 주면 그 사람으로 읽힌다
         self.plain: set[str] = set()
         self.links: set[str] = set()  # 교사의 원본에 있던 링크의 지문
         self.coded: dict[str, str] = {}  # 퍼센트로 적혀 있어 풀어서 가린 링크. {가린 꼴: 원래 주소}
@@ -388,9 +419,12 @@ class Book:
         if self.path and self.path.exists():
             data = json.loads(self.path.read_text(encoding="utf-8"))
             self.commits = data.get("commits", {})
+            for p in data["pairs"]:  # 부호를 떼어 적은 José를 그대로 적어 둔 옛 이름표. 글은 모아 적고 견준다
+                p["real"] = compose(p["real"])
             self.pairs, self.keep, self.seen = data["pairs"], data.get("keep", []), data.get("seen", [])
             self.plain, self.links = set(data.get("plain", [])), set(data.get("links", []))
             self.coded = data.get("coded", {})
+            self.stray = data.get("stray", [])
             self.exact = data.get("exact", "links" not in data)
             self.read, self.named = data.get("read", []), data.get("named", [])
         self.taken = ""
@@ -447,6 +481,11 @@ class Book:
         """원래 값을 찾는 규칙. 명단이 길면 만드는 데 오래 걸려서 이름표가 바뀐 뒤 처음 쓸 때만 만든다."""
         if self._found is None and self._real:
             parts, self._joined = [], {}
+            ends: dict[str, list[str]] = {}  # 번호의 앞부분마다 남은 뒷부분
+            for real, p in self._real.items():
+                if p["kind"] in ("전화", "주민번호", "계좌"):
+                    for n in range(1, len(real)):
+                        ends.setdefault(real[:n], []).append(real[n:])
             for p in sorted(self._real.values(), key=lambda p: -len(p["real"])):
                 before, real, after = "", re.escape(p["real"]), ""
                 if p["kind"] in PERSON:
@@ -455,7 +494,10 @@ class Book:
                         n = _surname(p["real"]) or 1
                         if not p.get("given") and len(p["real"]) > 2:
                             # '김민준이 서연이를'의 '이 서연'은 앞말의 끝과 이름이다
-                            real = f"(?:{real}|(?<![가-힣]){real[:n]}[ \u00a0]{real[n:]})"
+                            if p.get("explicit") or p.get("cell") or p.get("called"):
+                                real = f"(?:{real}|(?<![가-힣]){real[:n]}[ \u00a0]{real[n:]})"
+                            else:  # 붙여 적은 것도 띄어 적은 것도 이름 그대로다. _branches가 함께 묶어 적는다
+                                before, real = APART, (real[:n], real[n:])
                         spots = [CELL] * bool(p.get("cell")) + [("(?<![가-힣])", f"(?={NICKED})")] * bool(
                             p.get("called")
                         )
@@ -491,6 +533,10 @@ class Book:
                     and p["real"][-1].isdigit()
                 ):
                     before, after = r"(?<!\d)", r"(?!\d)"
+                elif p["kind"] == "주소" and (tail := re.search(r"\d[\d\W]*$", p["real"])):
+                    # 0.1.13은 '한빛로 010-0000-1234'의 앞부분을 주소로 적어 두었다. 아는 번호를 자르는 자리에서는 쓰지 않는다
+                    cut = ends.get(tail[0], ())
+                    after = f"(?!{'|'.join(map(re.escape, cut))})" * bool(cut)
                 elif p["kind"] == "비밀번호":  # 'test'를 'latest'에서 찾지 않는다
                     before = r"(?<![A-Za-z\d])" * p["real"][0].isalnum()
                     after = r"(?![A-Za-z\d])" * p["real"][-1].isalnum()
@@ -594,7 +640,7 @@ class Book:
         """이번에 보내는 글이나 전에 본 자료에 글자 그대로 있는 표기인지."""
         if self._signs[0] is not self.taken:  # 값을 더할 때마다 자료를 처음부터 훑지 않게 표기만 한 번 뽑아 둔다
             self._signs = self.taken, set(re.findall(r"\[[^\[\]]*\]", self.taken))
-        return fake in (self._signs[1] if fake[0] == "[" else self.taken) or fake in self.seen
+        return fake in (self._signs[1] if fake[0] == "[" else self.taken) or fake in (*self.seen, *self.stray)
 
     def align(self, rows: list[str], before: int) -> None:
         """명단의 줄마다 이번에 찾은 학번에 그 학생의 차례를 준다. [학생3]의 학번은 되도록 [학번3]이 되어 헷갈리지 않는다."""
@@ -1015,6 +1061,7 @@ class Book:
                         "pairs": self.pairs,
                         "keep": self.keep,
                         "seen": self.seen,
+                        "stray": self.stray,
                         "plain": sorted(self.plain),
                         "links": sorted(self.links),
                         "coded": self.coded,
@@ -1658,6 +1705,9 @@ def _find_shapes(
     """전화번호, 메일, 생일처럼 꼴만 보고 아는 것. bare가 거짓이면 아무 말 없이 적힌 다섯 자리 수나 A-01-02 같은 코드를 학번으로 보지 않는다. things는 그렇게 적힌 수 가운데 물건의 번호이고, joints는 함께 읽은 표에서 이웃한 두 칸의 (앞 칸의 끝, 뒤 칸의 처음)이다."""
     text = NOBODY.sub("\n", text)
     _find_passwords(book, text)
+    rest = list(
+        text
+    )  # 전화번호와 계좌번호를 지운 글. 주소는 여기서 찾는다. '한빛로 010-1234-5678'의 010을 건물 번호로 읽으면 끝자리가 남는다
     for s in detect_pii(text.replace("\xa0", " ")):  # 웹 문서에서 온 글은 번호를 &nbsp;로 띄우기도 한다
         value = text[s["start"] : s["end"]]
         # '457200 1143000'은 도형의 좌표다
@@ -1665,8 +1715,10 @@ def _find_shapes(
             continue
         if s["type"] != "name" and (s["type"] == "email" or not BLANK.search(value)):
             book.add(value[1:] if value[0] == "(" and ")" not in value else value, PII.get(s["type"], s["type"]))
+            if s["type"] not in ("email", "address"):
+                rest[s["start"] : s["end"]] = "\0" * len(value)
     for kind, pattern in (*PATTERNS, *(BARE if bare else [])):
-        for m in pattern.finditer(text):
+        for m in pattern.finditer("".join(rest) if kind == "주소" else text):
             if "lot" in pattern.groupindex and (
                 m["gu"][-1] != "군"
                 and f"\n{m['gu']}\n" in _nouns()
@@ -1678,6 +1730,8 @@ def _find_shapes(
                 # 모른다
                 continue
             value = m.groupdict().get("v") or m[0]
+            if kind in ("전화", "주민번호", "계좌"):
+                rest[m.start() : m.end()] = "\0" * len(value)
             if things and value in things and pattern in (rule for _, rule in BARE):
                 continue
             # csv나 탭으로 적은 표에서 옆 칸의 상세주소까지 한 주소로 읽었으면 칸마다 따로 가린다. 한 값으로 가리면
@@ -1983,8 +2037,12 @@ def _find_table(
     wordy = lambda key, most=14: not key or len(key) > most or re.search(r"\d{3}|@", key)
 
     def head(value):
+        return titled(str(value or ""))
+
+    @lru_cache(maxsize=None)  # 칸마다 여러 번 묻는다
+    def titled(value):
         key, end = clean(value), ""
-        if wordy(re.sub(r"\s", "", str(value or ""))):
+        if wordy(re.sub(r"\s", "", value)):
             # '집 주소를 적어 주세요(동, 호수까지)'처럼 적는 법까지 붙여 길어진 머리글은 그것을 떼고 끝말을 본다.
             # '개인정보 수집 항목(성명, 주소)'의 괄호 안은 그 열의 이름이 아니다
             key, end = (
@@ -1993,7 +2051,7 @@ def _find_table(
             )
         if wordy(key, 20 if end else 14):
             return None
-        if STRICT.match(key) or roman(key) or LOOSE.match(key) or NAME_HEAD.search(key) and not THING.search(key):
+        if roman(key) or _person_head(key):
             return "이름"
         return next(
             (kind for kind, pattern in HEADS.items() if re.search(f"(?:{pattern.pattern}){end}", key, pattern.flags)),
@@ -2460,13 +2518,22 @@ def _find_people(book: Book, names: ner.Names, whole: bool) -> None:
             CALLED.match(after),
             min((p for c, p in zip(word, names.chances[a:]) if c not in " \u00a0"), default=0),
         )
+        # '박서은 지각'의 '은'과 '박민아 지각'의 '아'는 조사나 부르는 말과 글자가 같아 모델이 끝 글자만 조금 낮게 본다. 친
+        # 말의 문턱은 앞의 두 글자로 잰다
+        tied = (
+            len(word) == 3
+            and _looks_name(word)
+            and word[2] in ("아" if _closed(word[1]) else "은을아이")
+            and sure >= SPACED_SURE
+            and f"\n{word}\n" not in _nouns()
+        )
         # "(봉시네)인데 봉시내가 맞아"처럼 아는 이름과 한 글자만 다른 이름을 나란히 친 것은 틀린 이름을 바로잡는 말이다.
         # 맞는 이름은 자료 어디에도 없어 여기서 놓치면 그대로 나간다
         said = next((names.text[s:e] for s, e in typed if s <= a < e), "")
         if (
             said
             and not called
-            and sure < TYPED_SURE
+            and (min(names.chances[a : a + 2]) if tied else sure) < TYPED_SURE
             and not (
                 len(word) > 2
                 and _looks_name(word)
@@ -2588,7 +2655,7 @@ def _find_people(book: Book, names: ner.Names, whole: bool) -> None:
             and once(("명사", word), noun)
         ):
             continue
-        # 영어 낱말 하나는 앱 이름일 때가 많다
+        # 영어 낱말 하나는 앱 이름일 때가 많다. 모델은 'Kahoot'과 'Canva'도 이름으로 뚜렷이 본다
         if word.isascii() and not re.fullmatch(r"[A-Z][a-z]+(?: [A-Z][a-z]+)+", word):
             continue
         # '탁봄이(병가)'처럼 '이' 뒤에 풀이할 말이 없으면 '이'는 조사가 아니라 이름의 끝이다. '이' 없이도 적은 이름이면
@@ -2600,6 +2667,15 @@ def _find_people(book: Book, names: ner.Names, whole: bool) -> None:
             and not re.search(rf"(?<![가-힣]){word}(?!이)", names.text)
         ):
             word += "이"
+        # '김서은 지각, 김서아 조퇴'의 '은'과 '아'는 받침 없는 '서' 뒤라 조사일 수 없다. 이름의 끝이다. 떼면 두 학생이
+        # '김서' 한 사람이 된다. '강우이도록'의 '이'는 '이다'일 수 있어 떼어 둔다
+        if (
+            len(word) == 2
+            and _looks_name(word)
+            and not _closed(word[1])
+            and (end := re.match(rf"[은을아]{AFTER}", after))
+        ):
+            word += end[0]
         # 한 글자 말이 다른 곳에서 숫자 뒤에 붙어 나오면 '47명'의 '명' 같은 단위다
         if (
             _common(word)
@@ -2700,7 +2776,7 @@ def compose(text: str) -> str:
     text = re.sub(r"(?<=\d)\u00ad(?=\d)", "-", text)  # PDF와 한글은 붙임표를 '보이지 않는 붙임표'로 적기도 한다
     # 글자 사이의 보이지 않는 글자
     text = re.sub(r"(?<=[가-힣\d-])[\u00ad\u200b-\u200f\u2060\ufeff]+(?=[가-힣\d-])", "", text)
-    return re.sub("[\u1100-\u11ff]+", lambda m: normalize("NFC", m[0]), text)
+    return re.sub("[\u1100-\u11ff]+|[A-Za-z][\u0300-\u036f]+", lambda m: normalize("NFC", m[0]), text)
 
 
 CHARSET = re.compile(
@@ -2849,7 +2925,10 @@ def day(value):
 
 def sheets(data: bytes) -> tuple:
     """엑셀 문서와 시트마다의 표."""
-    book, saved = load_workbook(io.BytesIO(data)), load_workbook(io.BytesIO(data), data_only=True)
+    book = load_workbook(io.BytesIO(data))
+    # 저장된 계산값은 수식이 있을 때만 쓴다(filled). 큰 표를 한 번 더 여는 데 몇 초가 든다
+    counted = any(cell.data_type == "f" for sheet in book.worksheets for cell in sheet._cells.values())
+    saved = load_workbook(io.BytesIO(data), data_only=True) if counted else book
     return book, [_grid(sheet, saved[sheet.title]) for sheet in book.worksheets]
 
 
@@ -2905,6 +2984,22 @@ def _file_state(stream):
     return stream.name, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, changed
 
 
+UNPACKED = 200 << 20  # 문서 하나를 풀었을 때의 크기
+
+
+def _fits(data: bytes) -> None:
+    """작은 파일이 아주 크게 풀리는 문서는 열지 않는다. zipfile은 적힌 크기까지만 풀므로 적힌 크기를 더하면 된다. 안에 든 문서도 extract를 거친다."""
+    if not zipfile.is_zipfile(io.BytesIO(data)):  # 앞에 다른 것이 붙어 있어도 zip으로 열린다
+        return
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as file:
+            size = sum(info.file_size for info in file.infolist())
+    except zipfile.BadZipFile:  # 읽을 수 있는지는 형식마다 본다
+        return
+    if size > UNPACKED and size > len(data) * 20:  # 사진이 많은 문서는 커도 거의 눌리지 않는다
+        raise EditError(f"풀면 {size >> 20}MB가 되는 문서라 읽지 않았습니다.")
+
+
 def extract(path: Path, data: bytes | None = None) -> tuple[list[str], list[list[list]]]:
     """파일의 글과 표. 확인하고, 가리고, 남은 것이 없는지 보느라 같은 내용을 여러 번 읽으므로 방금 읽은 것은 기억해 둔다."""
     state = found = None
@@ -2923,6 +3018,7 @@ def extract(path: Path, data: bytes | None = None) -> tuple[list[str], list[list
         with _READING:
             found = _READ.get(key)
         if found is None:
+            _fits(data)
             found = _extract(ext, path.name, data)
         with _READING:
             _READ[key] = found
@@ -3010,10 +3106,13 @@ def _written_tables(text: str, commas: bool = False, pasted: bool = False) -> li
 
 def _extract(ext: str, name: str, data: bytes) -> tuple[list[str], list[list[list]]]:
     ext = _kind(ext, data)
+    data = gathered(ext, data)
     if ext not in OFFICE:
         if ext not in TEXT and not _plain(data, ext):
             raise EditError(f"아직 읽지 못하는 형식입니다: {name}")
         text = _decode(data, ext)
+        if ext not in APART:
+            text = torn.plain(text, LONG)
         if ext == ".json":
             found = []
             _walk(value := _json(text), lambda v: found.append(v) or v)
@@ -3074,6 +3173,9 @@ def _extract(ext: str, name: str, data: bytes) -> tuple[list[str], list[list[lis
         return lines + more, tables + inner
 
 
+MASTER, CHART = (re.compile(rule, re.I) for rule in (r"Contents/masterpage\d+\.xml", r"Chart/[^/]+\.xml"))
+
+
 def _aside(data: bytes) -> list[str]:
     """한글 문서에서 문단으로 잡히지 않는 글: 바탕쪽, 그림 설명(원본 그림의 파일 이름이 든다), 누름틀의 이름과 안내, 메모를 쓴 사람."""
     found = []
@@ -3091,7 +3193,11 @@ def _aside(data: bytes) -> list[str]:
                 found += [
                     "작성자: " + who for who in re.findall(r'<hp:stringParam name="Author"[^<>]*>([^<>]+)<', text)
                 ]
-                found += re.findall(r"<hp:t(?: [^<>]*)?>([^<>]+)<", text) if "masterpage" in name.lower() else []
+                if MASTER.fullmatch(name):
+                    root = xlsx._xml(file.read(name))
+                    # 문단 밖에 홀로 놓인 글도 있다
+                    loose = (t for t in root.iter("{*}t") if not t.getparent().tag.endswith("}run"))
+                    found += [escape(text) for text in (*map(own_text, paragraphs(root)), *map(_characters, loose))]
                 found += re.findall(r'<hp:listItem\b[^<>]*?\b(?:displayText|value)="([^"<>]*\d{4}[^"<>]*)"', text)
                 # 글맵시, 덧말, 입력틀, 책갈피처럼 문단 밖에 적힌 한글. 자리를 하나씩 적지 않고 글꼴만
                 # 뺀다(cells.drawn처럼)
@@ -3102,8 +3208,8 @@ def _aside(data: bytes) -> list[str]:
                         text,
                     )
                 ]
-            elif re.fullmatch(r"Chart/[^/]+\.xml", name, re.I):
-                found += re.findall(r"<(?:a:t|c:v)>([^<>]+)<", file.read(name).decode("utf-8"))
+            elif CHART.fullmatch(name):
+                found += map(escape, xlsx.spoken(xlsx._xml(file.read(name))))
             elif name == "Contents/header.xml":
                 found += [
                     "작성자: " + who
@@ -3367,6 +3473,7 @@ def _hidden(data: bytes, words: list[bytes]) -> bool:
     )
 
     def scan(part):
+        _fits(part)
         try:
             with zipfile.ZipFile(io.BytesIO(part)) as file:
                 return any(
@@ -3458,6 +3565,94 @@ def _filling(book: Book, path: Path):
     return rows
 
 
+class _Slot:
+    """글이 적힌 자리(요소의 text나 tail)를 글 조각처럼 다룬다."""
+
+    def __init__(self, node, name):
+        self.node, self.name = node, name
+
+    text = property(
+        lambda self: getattr(self.node, self.name), lambda self, value: setattr(self.node, self.name, value)
+    )
+
+
+def _slots(node) -> list[list]:
+    """한글 문단의 글 조각을 줄바꿈과 탭에서 나눈 줄마다."""
+    lines = [[]]
+    for item in (item for run in node if run.tag.endswith("}run") for item in run):
+        if beside(item):
+            lines.append([])
+        elif item.tag.endswith("}t"):
+            lines[-1].append(_Slot(item, "text"))
+            for child in item:
+                if _MARKS.get(child.tag.rsplit("}", 1)[-1]) in ("\n", "\t"):
+                    lines.append([])
+                lines[-1].append(_Slot(child, "tail"))
+    return lines
+
+
+def _aside_parts(data: bytes, change) -> dict[str, bytes]:
+    """한글 문서의 바탕쪽과 차트를 문단으로 이어 보며 바꾼 조각. python-hwpx의 본문에는 없는 자리다."""
+    made = {}
+    with zipfile.ZipFile(io.BytesIO(data)) as file:
+        for name in file.namelist():
+            if CHART.fullmatch(name):
+                made[name] = xlsx.reworded(file.read(name), change)
+            elif MASTER.fullmatch(name):
+                root, touched = xlsx._xml(file.read(name)), False
+                for node in paragraphs(root):
+                    if xlsx.rewrite(_slots(node), change):
+                        touched = True
+                        for lines in [child for child in node if child.tag.endswith("}linesegarray")]:
+                            node.remove(lines)
+                if touched:
+                    made[name] = xlsx._bytes(root)
+    return made
+
+
+# 쉼표와 탭으로 칸을 나누거나 줄마다 뜻이 다른 글은 줄을 넘겨 잇지 않는다
+APART = {".csv", ".tsv", ".json", *WEB, *CODE}
+GATHER = re.compile(
+    r"word/(?!styles|fontTable|numbering|webSettings|theme/).+\.xml|(?:ppt|xl)/(?!theme).+\.xml|Contents/(?:section|masterpage)\d+\.xml|Chart/[^/]+\.xml",
+    re.I,
+)
+
+
+def gathered(ext: str, data: bytes, strict: bool = False) -> bytes:
+    """줄바꿈이나 탭에 갈린 번호를 앞줄에 모은 문서. 없으면 받은 그대로다. strict면 변경 추적 때문에 온전히 가릴 수 없는 번호가 있는 문서를 거절한다."""
+    if ext not in OFFICE or not zipfile.is_zipfile(io.BytesIO(data)):
+        return data
+    made = {}
+    with zipfile.ZipFile(io.BytesIO(data)) as file:
+        for name in file.namelist():
+            if not GATHER.fullmatch(name):
+                continue
+            part = file.read(name)
+            if (
+                name.startswith("xl/worksheets/") and b"inlineStr" not in part
+            ):  # 글은 거의 다른 조각에 있고, 시트는 크다
+                continue
+            root, touched = xlsx._xml(part), False
+            for node in root.iter("{*}p", "{*}si", "{*}is", "{*}text"):
+                if strict and torn.tracked(node, LONG, joined=ext == ".hwpx"):
+                    raise EditError(
+                        "변경 내용 추적을 켜고 고친 곳에 가리지 못하는 번호가 있습니다. 한글이나 워드의 검토에서 변경 내용을 모두 적용한 뒤 넣어 주세요."
+                    )
+                if torn.gather(node, LONG):
+                    touched = True
+                    for lines in node.findall("{*}linesegarray"):  # 옛 글의 줄 배치 기록
+                        node.remove(lines)
+            if touched:
+                made[name] = xlsx._bytes(root)
+        if not made:
+            return data
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+            for info in file.infolist():
+                target.writestr(info, made.get(info.filename) or file.read(info))
+    return out.getvalue()
+
+
 def convert(
     source: Path, change, number=None, data: bytes | None = None, final: bool = False, literal: bool = False
 ) -> bytes:
@@ -3465,9 +3660,15 @@ def convert(
     그때만 한글에서 열리는지까지 살피며 저장한다. 긴 문서에서 십몇 초가 드는 일이라, AI에게 줄 사본은 바꾼 본문만 갈아 끼운다."""
     data = source.read_bytes() if data is None else data
     ext, plain = _kind(source.suffix.lower(), data), change
+    data = gathered(ext, data, strict=not final)
+
+    # 같은 칸을 견주고 바꾸고 나머지 글에서 또 보느라 여러 번 부른다. 주소는 바꿀 때마다 되돌릴 자리를 적으므로
+    # (Book._address) 부른 차례대로 다시 바꾼다
+    once = lru_cache(maxsize=None)(plain)
 
     def change(text):  # 맥에서 온 문서에는 자모로 풀린 이름이 있다. 모아서 견주고, 바꿀 것이 없으면 적힌 대로 둔다
-        made = plain(whole := compose(text))
+        whole = compose(text)
+        made = (plain if "%" in whole else once)(whole)
         return text if made == whole else made
 
     if ext == ".json":
@@ -3476,7 +3677,7 @@ def convert(
         return data if final and made == value else json.dumps(made, ensure_ascii=False, indent=1).encode("utf-8")
     if ext not in OFFICE:
         text = _decode(data, ext)
-        made = change(text)
+        made = change(text if ext in APART else torn.plain(text, LONG))
         if final and made == text:
             return data
         if ext in WEB:  # utf-8로 쓰므로 머리에 적힌 euc-kr도 바꾼다. 두면 브라우저가 글자를 깨뜨린다
@@ -3513,10 +3714,11 @@ def convert(
                 if own_text(node) != new:
                     raise EditError("문서의 글을 바꾸지 못해 멈췄습니다.")
         if not final:
-            return _zip_texts(
-                data, xml_change, {s.part_name: s.to_bytes() for s in document.sections} if known else {}, seal=seal
-            )
+            parts = {s.part_name: s.to_bytes() for s in document.sections} if known else {}
+            return _zip_texts(data, xml_change, parts | _aside_parts(data, change), seal=seal)
         document.save(out)
+        made = out.getvalue()
+        return _zip_texts(made, xml_change, _aside_parts(made, change), final=final, seal=seal, number=number)
     elif ext == ".xlsx":
         data = xlsx.plain(data)  # AI가 짠 코드도 openpyxl로 연다
         # 시트 이름에는 대괄호를 쓸 수 없어 〔번호1〕로 적는다.
@@ -3568,17 +3770,8 @@ def convert(
     elif ext == ".pptx":
         deck = Presentation(io.BytesIO(data))
         for slide in deck.slides:
-            # 줄바꿈 앞뒤의 말은 붙은 말이 아니다
-            for runs in (line for paragraph in slides.paragraphs(slide) for line in slides.lines(paragraph)):
-                text = "".join(r.text for r in runs)
-                new, pieces = change(text), [change(r.text) for r in runs]
-                if new == text:
-                    continue
-                if "".join(pieces) != new:  # 이름이 조각 둘에 걸쳤거나, 문단으로 볼 때와 조사가 다르다
-                    pieces = xlsx.share([r.text for r in runs], new)
-                for run, piece in zip(runs, pieces):
-                    if run.text != piece:
-                        run.text = piece
+            for paragraph in slides.paragraphs(slide):
+                xlsx.rewrite(slides.lines(paragraph), change)
         deck.save(out)
         out = io.BytesIO(xlsx.reword(out.getvalue(), change))
     elif ext == ".docx":
@@ -3856,6 +4049,22 @@ def mask_name(book: Book, stem: str) -> str:
     return made if (whole := book.mask(spaced)) == spaced else whole
 
 
+def _signed(texts, tables, words) -> set[str]:
+    """words 가운데 이름표("성명: 한결") 뒤나 표의 이름 칸에 있는 말. 자료 이름의 "한결"은 이름이 아니라고 했어도 여기서는 사람이다."""
+    words, plain = {*words}, lambda value: re.sub(r"\s|\(.*?\)|[*※:：]+$", "", str(value if value is not None else ""))
+    head = lambda title: _person_head(title) or NAME_COLUMN.search(title) and not THING.search(title)
+    found = {m[1] for text in texts for line in text.split("\n") for m in LABEL.finditer(line)} if words else set()
+    for grid in tables if words else ():
+        for r, row in enumerate(grid):
+            for c, cell in enumerate(row):
+                inside = words & {*map(plain, re.split(r"[,，、/·\n]", str(cell if cell is not None else "")))}
+                if inside and (
+                    c and head(plain(row[c - 1])) or any(c < len(above) and head(plain(above[c])) for above in grid[:r])
+                ):
+                    found |= inside
+    return found & words
+
+
 def _everywhere(path: Path) -> str:
     """글맵시, 수식, 덧말, 개체 이름처럼 extract가 읽지 않는 자리까지 문서의 XML에 적힌 한글. 명단의 이름과만 견준다. 크기나 자리와 가를 수 없는 수는 뺀다."""
     if path.suffix.lower() not in OFFICE:
@@ -3886,6 +4095,7 @@ def _discover(
     rescan=False,
     marked=False,
     relisted=False,
+    titles=(),
 ):
     had = len(book.pairs)
     everything = [
@@ -3899,7 +4109,9 @@ def _discover(
         whole += "\n" + "\n".join(_decoded(m[0]) for m in PERCENT.finditer(whole) if "%" in m[0])
     book.taken = re.sub(r"[ \u00a0]", "", whole)
     book.note(whole, not marked)
-    refused = choices(book, hide, free, others, listed_words)
+    titles = [word.strip() for word in titles if word not in free]
+    signed = _signed(everything, tables, titles)
+    refused = choices(book, hide, [*free, *(w for w in titles if w not in signed)], others, {*listed_words, *signed})
     # 교사가 직접 알려 준 말. 이름만 부른 말도 같은 사람으로 잇게 찾기 전에 넣고, 교사와 보호자인지는 적힌 자리에서 본다
     for word in hide:
         roles = [
@@ -4015,6 +4227,7 @@ def _send(
     listed_words=(),
     marked: bool = False,
     hints: dict | None = None,
+    titles: list[str] = (),
 ) -> dict:
     """AI에게 보낼 글과 파일 사본을 만든다. files는 {path, name, folder}, placed는 AI 폴더에 이미 있는 파일.
     marked면 내준 표기는 그대로 둔다."""
@@ -4103,6 +4316,7 @@ def _send(
         rescan,
         marked,
         relisted,
+        titles,
     )
     known = len(book.pairs)
     given = [c for f, c in zip(files, contents) if not f.get("form")]
@@ -4134,9 +4348,9 @@ def _send(
     book.align(
         [" | ".join(str(v) for v in row if v not in (None, "")) for c in contents for grid in c[1] for row in grid], had
     )
-    # 교사가 직접 쓴 말은 이름이 없어도 본다. 말에 딸려 온 이미 살핀 글(앞 대화 등)로는 말마다 다시 알리지 않는다. 모두
+    # 학생 없이 "학부모 상담주간 안내"라고만 쓴 말로는 알리지 않는다. 말에 딸려 온 이미 살핀 글(앞 대화 등)로는 말마다 다시 알리지 않는다. 모두
     # seen이면 도구가 읽어 준 글이고 지금 나가므로 알린다
-    sensitive = any(SENSITIVE.search(t) for t, hint in zip(texts.values(), roles) if hint == "typed") or any(
+    sensitive = any(
         _delicate(book, part)
         for part, hint in zip(parts, [*([] if set(roles) == {"seen"} else known_roles), *[""] * len(parts)])
         if hint != "seen"
@@ -4418,6 +4632,10 @@ def receive(book_path: str, texts: dict[str, str], files: list[dict]) -> dict:
             unknown.update(
                 mark for mark in re.findall(FAKE, url) if (pair := book._fake.get(mark)) and not pair.get("literal")
             )
+    if stray := {mark for mark in unknown if re.fullmatch(FAKE, mark) and mark not in book._fake} - {*book.stray}:
+        kept = Book(book_path)
+        kept.stray = sorted({*kept.stray, *stray})
+        kept.save()
     return {"texts": texts, "unknown": sorted(unknown)}
 
 

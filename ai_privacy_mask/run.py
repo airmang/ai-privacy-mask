@@ -6,8 +6,10 @@
 """
 
 import argparse
+import errno
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import metadata
 import json
 import os
 from pathlib import Path
@@ -25,7 +27,7 @@ import tomllib
 from urllib.error import HTTPError
 from urllib.request import HTTPSHandler, Request, build_opener
 
-from room import GUARD, Fault, Gone, Room
+from room import GUARD, STUCK, Fault, Gone, Room
 
 EVENTS = {"UserPromptSubmit": 120, "PreToolUse": 30, "PostToolUse": 300, "Stop": 300}  # 기다리는 초
 # 이보다 앞선 Claude Code는 붙여 넣은 그림을 훅에 알리지 않고, 더 앞선 것은 훅이 실패해도 그냥 보낸다
@@ -118,7 +120,10 @@ def opener(name):
 def near():
     """우리 문은 이 PC 안에 있다. 프록시를 쓰는 망에서 앱이 가리기 전의 글을 프록시로 보내지 않게 한다."""
     kept = [os.environ[name] for name in ("NO_PROXY", "no_proxy") if os.environ.get(name)]
-    return dict.fromkeys(("NO_PROXY", "no_proxy"), ",".join(dict.fromkeys([*kept, "127.0.0.1"])))
+    # AI가 짠 코드가 python-hwpx를 부를 때도 새 판이 나왔는지 인터넷에 묻지 않게 한다
+    return {"HWPX_NO_UPDATE_CHECK": "1"} | dict.fromkeys(
+        ("NO_PROXY", "no_proxy"), ",".join(dict.fromkeys([*kept, "127.0.0.1"]))
+    )
 
 
 def own_env():
@@ -242,10 +247,15 @@ def serve(room, token, shape, way):
             try:
                 if room.smooth:
                     room.passed = True  # Codex는 창을 열 때 쓸 수 있는 AI의 목록부터 묻는다
-                if body and (room.smooth or self.path.startswith("/v1/messages")):
+                if body:
                     with room.lock:
-                        room.passed = True
-                        body = json.dumps(room.gate(json.loads(body)), ensure_ascii=False).encode()
+                        if room.smooth or self.path.startswith("/v1/messages"):
+                            room.passed = True
+                            body = json.dumps(room.gate(json.loads(body)), ensure_ascii=False).encode()
+                        elif room.broken or room.left_in(
+                            json.loads(body), every=True
+                        ):  # 사용 기록처럼 AI에 묻는 것이 아닌 요청
+                            return self.reply(400, {})
             except Exception as error:
                 print(f"가리개 오류: {type(error).__name__}", file=sys.stderr)
                 return self.reply(
@@ -344,26 +354,66 @@ def straight(program):
 APPS = {"claude": (claude, lambda room, event, out: out), "codex": (codex, for_codex)}
 
 
+SITES = {"claude": "https://code.claude.com/docs", "codex": "https://github.com/openai/codex"}
+
+
+def edition():
+    try:
+        return metadata.version("ai-privacy-mask")
+    except metadata.PackageNotFoundError:
+        return "(설치하지 않은 소스)"
+
+
 def main():
     argv = sys.argv[1:]
     at = argv.index("--") if "--" in argv else len(argv)
     rest = argv[at + 1 :]
-    parser = argparse.ArgumentParser(description="이름을 가린 채 Claude Code나 Codex로 일합니다.")
-    parser.add_argument("folder", type=Path)
-    parser.add_argument("--app", choices=APPS, default="claude")
-    parser.add_argument("--roster", type=Path, help="학생 명단(csv, xlsx, xls, cell). 넣으면 놓치는 이름이 줄어듭니다")
-    parser.add_argument("--home", type=Path, default=Path.home() / ".aegis", help="이름표와 가린 사본을 두는 곳")
+    parser = argparse.ArgumentParser(
+        prog="ai-privacy-mask",
+        usage="%(prog)s <폴더> [--app claude|codex] [--roster 명단.csv] [-- 앱에 넘길 것]",
+        description="폴더의 이름과 번호를 가린 사본으로 Claude Code나 Codex를 엽니다. 원본은 바뀌지 않고, 결과는 진짜 이름으로 되돌려 그 폴더의 'AI 결과'에 둡니다.",
+        epilog="""예:
+  ai-privacy-mask 상담자료 --roster 명단.csv     명단의 이름까지 가리고 Claude Code를 엽니다
+  ai-privacy-mask 상담자료 --app codex           Codex를 엽니다
+  ai-privacy-mask 상담자료 -- --continue         지난 대화를 이어 엽니다
+
+놓치는 이름이 있을 수 있습니다: https://github.com/airmang/ai-privacy-mask#readme""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("folder", type=Path, metavar="폴더", help="AI에게 맡길 자료가 있는 폴더")
+    parser.add_argument("--app", choices=APPS, default="claude", help="열 앱 (기본: claude)")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {edition()}")
     parser.add_argument(
-        "--guard", type=shlex.split, default=GUARD, help="다른 RPP 가리개를 쓸 때 그 명령(--home은 붙여 준다)"
+        "--roster", type=Path, metavar="명단", help="학생 명단(csv, xlsx, xls, cell). 넣으면 놓치는 이름이 줄어듭니다"
+    )
+    parser.add_argument(
+        "--home",
+        type=Path,
+        default=Path.home() / ".aegis",
+        metavar="폴더",
+        help="이름표와 가린 사본을 두는 곳 (기본: ~/.aegis)",
+    )
+    parser.add_argument(
+        "--guard",
+        type=shlex.split,
+        default=GUARD,
+        metavar="명령",
+        help="다른 RPP 가리개를 쓸 때 그 명령. --home은 붙여 줍니다",
     )
     args = parser.parse_args(argv[:at])
     if not args.folder.is_dir():
-        parser.error("폴더가 없습니다.")
+        parser.error(f"폴더가 없습니다: {args.folder}")
+    folder, home = args.folder.resolve(), args.home.resolve()
+    # 점으로 시작하는 폴더 안은 자료로 읽지 않으므로 기본 자리(~/.aegis)는 홈 폴더를 열어도 된다
+    if folder.is_relative_to(home) or (
+        home.is_relative_to(folder) and not any(part.startswith(".") for part in home.relative_to(folder).parts)
+    ):
+        parser.error("이름표를 두는 곳(--home)과 자료 폴더가 겹칩니다. 자료 폴더 밖의 자리를 주세요.")
     if args.roster and not args.roster.is_file():
         parser.error(f"명단 파일이 없습니다: {args.roster}")
     program = shutil.which(args.app)
     if not program:
-        parser.error(f"{args.app}가 깔려 있지 않습니다.")
+        parser.error(f"{args.app} 명령을 찾지 못했습니다. 설치한 뒤 새 터미널에서 다시 열어 주세요: {SITES[args.app]}")
 
     program = straight(program)
 
@@ -401,12 +451,16 @@ def main():
     room, token = Room(args.folder, args.home, args.app, args.guard), secrets.token_urlsafe(24)
     try:
         server = serve(room, token, shape, way)
-    except OSError:
-        sys.exit("이 폴더는 이미 열려 있습니다. 먼저 연 창을 닫아 주세요.")
+    except OSError as error:
+        room.guard.close()
+        if error.errno == errno.EADDRINUSE:
+            sys.exit("이 폴더는 이미 열려 있습니다. 먼저 연 창을 닫아 주세요.")
+        sys.exit(f"이 PC 안의 연결을 열지 못했습니다: {error}")
     if args.roster:
         try:
             room.learn(args.roster.resolve())
         except Fault as error:
+            room.guard.close()
             sys.exit(f"명단을 넣지 못했습니다: {error}")
 
     def bring(started=None):
@@ -441,7 +495,10 @@ def main():
         )
     if not args.roster:
         print(
-            "명단(--roster)을 넣지 않아, 가리개가 스스로 찾지 못하는 이름은 그대로 나갈 수 있습니다.", file=sys.stderr
+            "지난번에 넣은 명단을 그대로 씁니다. 학생이 바뀌었으면 --roster로 새 명단을 넣어 주세요."
+            if "roster" in room.state
+            else "명단(--roster)을 넣지 않아, 가리개가 스스로 찾지 못하는 이름은 그대로 나갈 수 있습니다.",
+            file=sys.stderr,
         )
 
     # 여는 명령에 적은 첫 말도 가려서 넘긴다.
@@ -473,6 +530,7 @@ def main():
     command = [*program, *open_with(room, url, rest)]
     if room.quiet and (news := room.report()):  # 창이 없으면 보내기 전에 알릴 길이 여기뿐이다
         print(news, file=sys.stderr)
+    lost = False
     try:
         if args.app == "codex" and rest[:1] == ["exec"]:  # 창 없이 도는 답은 우리가 되돌려 보인다
             process = subprocess.Popen(
@@ -491,7 +549,9 @@ def main():
         else:
             code = subprocess.run(command, cwd=room.work, env=env).returncode
     finally:
-        if behind and behind.is_alive():  # 다 가리기 전에 창을 닫았다. AI가 한 일이 없으니 기다리지 않는다
+        if hasty := bool(
+            behind and behind.is_alive()
+        ):  # 다 가리기 전에 창을 닫았다. AI가 한 일이 없으니 기다리지 않는다
             room.guard.process.kill()
             behind.join()
         with room.lock:
@@ -502,6 +562,8 @@ def main():
                 print(
                     "가리개가 멈춰 결과를 다 옮기지 못했습니다. 같은 폴더를 다시 열면 마저 옮깁니다.", file=sys.stderr
                 )
+                lost = True
+            lost = lost or room.broken and not hasty or bool(room.news.get(STUCK))
             print(room.report(), file=sys.stderr)
             if not room.quiet:
                 again, bare = (
@@ -515,7 +577,7 @@ def main():
                 )
         server.shutdown()
         room.guard.close()
-    sys.exit(code)
+    sys.exit(code or int(lost))  # 앱이 잘 끝났어도 가리지 못했거나 옮기지 못한 결과가 있으면 실패로 알린다
 
 
 if __name__ == "__main__":

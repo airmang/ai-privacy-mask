@@ -1,9 +1,11 @@
 """워드 문서(docx). 첨부를 글로 바꾸고(read), 모양을 지키며 글만 바꾼다(change). 미리보기(show)는 그림까지 보인다."""
 
 import base64
+import io
 import re
 import zipfile
 from html import unescape
+from pathlib import Path
 from urllib.parse import unquote
 
 import cells as xlsx
@@ -18,14 +20,14 @@ main { max-width: 800px; margin: 0 auto; } .note { max-width: 800px; margin: 0 a
 p { margin: 0 0 8px; min-height: 1em; } table { border-collapse: collapse; margin: 8px 0 16px; } td, th { padding: 6px 10px; border: 1px solid #a9a59d; vertical-align: top; text-align: left; font-weight: inherit; } td > p:last-child, th > p:last-child { margin: 0; } img { max-width: 100%; height: auto; } a { color: inherit; }"""
 
 
-def _page(path: str, picture) -> tuple[str, bool]:
+def _page(path, picture) -> tuple[str, bool]:
     """본문을 마크다운으로. 표는 표로 남기고, 그림과 수식, 머리말은 읽지 않는다."""
     import mammoth
 
     try:
-        with open(path, "rb") as file:
-            page = mammoth.convert_to_html(file, convert_image=picture).value
-        math = b"<m:oMath" in zipfile.ZipFile(path).read("word/document.xml")
+        data = path if isinstance(path, bytes) else Path(path).read_bytes()
+        page = mammoth.convert_to_html(io.BytesIO(data), convert_image=picture).value
+        math = b"<m:oMath" in zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml")
     except (zipfile.BadZipFile, KeyError) as error:
         raise EditError("워드 문서를 읽지 못했습니다. 암호가 걸려 있으면 풀고, 워드에서 다시 저장해 주세요.") from error
     return re.sub(r"<input[^>]*>", lambda box: "☑" if "checked" in box[0] else "☐", page), math
@@ -91,7 +93,7 @@ def _square(page: str) -> str:
     return str(soup)
 
 
-def read(path: str) -> str:
+def read(path) -> str:
     import mammoth
     from markdownify import markdownify
 
@@ -112,13 +114,15 @@ def read(path: str) -> str:
 
 def given(path: str) -> str:
     """교사가 넣은 워드의 글. 원본의 사본도 함께 놓으므로, 본문 밖의 글도 확인 창에서 보이게 뒤에 붙인다."""
-    text = read(path)
+    from privacy import gathered
+
+    data = gathered(".docx", Path(path).read_bytes(), strict=True)
+    text = read(data)
     try:
-        with open(path, "rb") as file:
-            lines = extract(file.read())[0]
+        lines = extract(data)[0]
     except EditError:  # 본문은 읽었으니 글로만 놓는다
         return text
-    rest, old = [line.strip() for line in dict.fromkeys(lines) if line.strip() and line.strip() not in text], _old(path)
+    rest, old = [line.strip() for line in dict.fromkeys(lines) if line.strip() and line.strip() not in text], _old(data)
     listed = lambda title, lines: f"\n{title}\n\n" + "".join(f"- {line}\n" for line in lines) if lines else ""
     return (
         text
@@ -130,15 +134,14 @@ def given(path: str) -> str:
     )
 
 
-def _old(path: str) -> set[str]:
+def _old(data: bytes) -> set[str]:
     """변경 추적에만 남고 지금 문서에는 없는 문단의 글."""
-    with open(path, "rb") as file:
-        nodes = [
-            node
-            for name, part in xlsx._parts(file.read()).items()
-            if BODY.match(name) and name.lower().endswith(".xml")
-            for node in xlsx._xml(part).iter(W + "p")
-        ]
+    nodes = [
+        node
+        for name, part in xlsx._parts(data).items()
+        if BODY.match(name) and name.lower().endswith(".xml")
+        for node in xlsx._xml(part).iter(W + "p")
+    ]
     now, before = (
         {_text(pieces).strip() for node in nodes for pieces in _views(node, [skip])}
         for skip in (("지움", "필드"), ("넣음", "필드"))
@@ -207,17 +210,10 @@ def change(data: bytes, change) -> bytes:
             continue
         root, touched = xlsx._xml(part), False
         for paragraph in root.iter(W + "p", xlsx.DRAW + "p"):
-            for pieces in _views(paragraph):
-                text, new = _text(pieces), change(_text(pieces))
-                if new == text:
-                    continue
-                made = [change(piece.text or "") for piece in pieces]
-                if "".join(made) != new:
-                    made = xlsx.share([piece.text or "" for piece in pieces], new)
-                for piece, word in zip(pieces, made):
-                    piece.text, touched = word, True
-                    if word != word.strip() and piece.tag.startswith(W):
-                        piece.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+            for piece in xlsx.rewrite(_views(paragraph), change):
+                touched = True
+                if piece.text != piece.text.strip() and piece.tag.startswith(W):
+                    piece.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
         if touched:
             parts[name] = xlsx._bytes(root)
     return xlsx._pack(parts)
