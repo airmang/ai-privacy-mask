@@ -22,7 +22,7 @@
 - `claude --version`이 2.1.348 이상. 낮으면 `claude update`
 - `codex --version`이 0.177.3 이상. 낮으면 `codex update`
 
-데스크톱 앱만 있고 명령이 없으면, 터미널용 앱을 따로 깔고 한 번 로그인해야 한다고 알려 주세요.
+Claude 데스크톱 앱만 있으면 명령을 따로 깔지 않아도 됩니다. 3번의 확인은 [사본 명령](docs/사본-만들기.md)으로 대신하고(`ai-privacy-mask copy 자료 --home 확인 --yes`), 실제로 쓸 때는 자료 폴더 뒤에 `--app claude-desktop`을 붙인 다음 화면에 나온 폴더를 앱의 Code 탭에서 엽니다. 쓰는 동안 그 터미널 창은 열어 둡니다. 폴더를 믿는지 묻는 창은 사용자가 직접 누릅니다. Codex나 ChatGPT 데스크톱 앱만 있으면, 터미널용 앱을 따로 깔고 한 번 로그인해야 한다고 알려 주세요.
 
 ## 2. 설치
 
@@ -85,6 +85,12 @@ Codex:
 
 ```bash
 ai-privacy-mask "자료 폴더" --app codex
+```
+
+Claude 데스크톱 앱 (Code 탭):
+
+```bash
+ai-privacy-mask "자료 폴더" --app claude-desktop
 ```
 
 그리고 이것을 꼭 함께 알려 주세요.

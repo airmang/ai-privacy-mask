@@ -14,6 +14,7 @@ SEND, WRONG, OPEN, STOP = "이대로 보내기", "잘못 가린 말 풀기", "�
 KEEP, NONE = "그대로 가리기", "없음"
 ASIDE = "**가리지 않았지만 이름일 수 있는 말 "  # 카드 위에 적는 안내의 첫머리. 이것으로 찾아 다음 요청에서 뺀다
 STOPPED = "보내지 않았습니다. 이 말은 AI에 전하지 않습니다."
+UNSENT = "(선생님이 보내지 않기로 한 내용)"
 CUT = "[Request interrupted by user"
 # 이름이 아닌 것. 새로 나와도 다시 묻지 않는다
 NUMBERS = {"전화", "학번", "번호", "전자우편", "주소", "생년", "생년월일", "주민번호", "계좌", "카드", "비밀번호"}
@@ -37,9 +38,10 @@ class Card:
         self.near = False  # 앱이 우리 문을 쓰는 것을 보았다. 그전에는 친 말을 그대로 지나가게 하지 않는다
         self.typed = None  # 아직 확인받지 않은, 선생님이 친 말
         self.wrong = None  # 다음 카드에서 풀지 물을 말. 비었으면 가린 이름 모두다
-        self.shown = []  # 마지막 카드를 띄울 때 가려 둔 표시
+        self.shown = {}  # 카드마다 띄울 때 가려 둔 표시
         self.note = ""  # 다음 카드의 첫 줄에 적을 것
         self.found, self.offered, self.aside = None, [], ""  # 이름일 수 있는 말, 그 가운데 보인 것, 그 안내
+        self.said = set()  # 안내로 적은 줄. 앱이 대화의 끝을 다른 요청에 옮겨 적으면 거기서도 뺀다
         self.asked = {}  # 이 말에 띄운 카드. {번호: {고를 말: 표시}}
         self.round = self.sent = object()  # 친 말마다 하나. sent는 보내도 된다고 한 마지막 것이다
         # {번호: 그 말을 보냈는지}. 이어서 여는 대화에서도 빼야 해 파일에 둔다
@@ -91,9 +93,10 @@ class Card:
             self.dropped.append(self.typed)
             self.room.save()
         self.typed, self.asked, self.wrong, self.note, self.round = typed, {}, None, "", object()
+        self.shown = {}
 
-    def allow(self):
-        """카드를 띄울 때의 이름까지만 본 것이다. 그 뒤에 찾은 이름은 다시 묻는다."""
+    def allow(self, name):
+        """그 카드를 띄울 때의 이름까지만 본 것이다. 그 뒤에 찾은 이름은 다시 묻는다."""
         state = self.room.state
         if state.get("unchecked"):  # 무엇을 보고 보내라고 했는지. 이름은 적지 않는다
             state["approved"] = {
@@ -102,7 +105,7 @@ class Card:
                 "doubts": len(self.doubts()["words"]),
                 "shown": len(self.offered),
             }
-        state["confirmed"], state["unchecked"] = sorted({*state.get("confirmed", []), *self.shown}), False
+        state["confirmed"], state["unchecked"] = sorted({*state.get("confirmed", []), *self.shown[name]}), False
         self.room.close_view()
         self.cards.update(dict.fromkeys(self.asked, True))
         self.dropped[:] = [text for text in self.dropped if text != self.typed]
@@ -139,7 +142,9 @@ class Card:
     def make(self):
         """(카드의 번호, 물음들)"""
         pairs, name, self.aside = self.pairs(), "toolu_" + secrets.token_hex(12), ""
-        self.cards[name], self.shown = False, [p["fake"] for p in pairs]
+        self.cards[name], self.shown[name] = False, [p["fake"] for p in pairs]
+        if self.sent is self.round:  # 보내라고 한 뒤에 또 묻는다. 기다리는 요청은 이 답까지 기다린다
+            self.round = object()
         ask, self.asked[name] = self.pick(pairs) if self.wrong is not None else self.show(pairs)
         self.typed = self.typed or ""
         self.room.save()
@@ -153,6 +158,7 @@ class Card:
         words = doubts["words"]
         self.offered = [w["word"] for w in words[:SOME]]
         self.aside = self.listed(words)
+        self.said.update(filter(None, self.aside.split("\n")))
         some = len(self.offered)
         said = f"{self.note}\n\n" if self.note else ""
         self.note = ""
@@ -228,8 +234,12 @@ class Card:
 
     def settle(self, name, answers):
         """카드의 답. 보내라고 한 것만 보낸다. 그 밖의 답은 새 이름으로 보고 가린 뒤 다시 묻는다."""
-        words, room, self.aside = self.asked[name], self.room, ""
         said = ",".join(answers.values()).strip()
+        if (
+            name not in self.asked
+        ):  # 겹쳐 뜬 다른 카드에 먼저 답했거나 새 말을 친 뒤다. 확인하지 않은 이름은 다시 묻는다
+            return
+        words, room, self.aside = self.asked[name], self.room, ""
         given = [part.strip() for part in re.split(r"[,\n]", said) if part.strip()]
         if words:
             again, self.wrong = self.wrong, None
@@ -242,7 +252,7 @@ class Card:
             elif rest:
                 self.note = f"가리지 않은 말이에요: {', '.join(rest)}"
         elif given == [self.send[0]]:
-            return self.allow()
+            return self.allow(name)
         elif given == [self.stop[0]]:
             self.dropped += [self.typed] if self.typed else []
             self.typed, self.asked, self.round = STOPPED, {}, object()
@@ -307,9 +317,9 @@ class Card:
         return self.without(made)  # 제목 짓기는 지난 말을 한 글에 모아 적는다
 
     def notes(self, blocks):
-        """선생님이 친 말을 뺀 나머지. 앱이 함께 적은 안내와 도구의 결과."""
+        """선생님이 친 말을 뺀 나머지. 앱이 함께 적은 안내와 도구의 결과. 결과는 자리만 두고 내용을 뺀다."""
         return [
-            b
+            {**b, "content": UNSENT} if b.get("type") == "tool_result" else b
             for b in blocks
             if b.get("type") == "tool_result" or str(b.get("text")).lstrip().startswith("<system-reminder>")
         ]
@@ -330,8 +340,12 @@ class Card:
 
     def without(self, value):
         if isinstance(value, str):
+            for line in self.said:
+                value = value.replace(line, "")
             for text in self.dropped:
                 value = re.sub(rf"(?m)^[ \t]*{re.escape(text)}[ \t]*$", "", value) if text else value
+                if len(text) > 9:  # 짧은 말은 다른 글의 일부일 수 있다
+                    value = value.replace(text, "")
             return value
         if isinstance(value, list):
             return [self.without(v) for v in value]

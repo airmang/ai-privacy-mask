@@ -1759,6 +1759,7 @@ def test_다른_대화가_아는_짧은_이름은_학교_안_AI에_묻기_전에
         known=[str(tmp_path / "지난.json")],
     )
     server.shutdown()
+    server.server_close()
     assert seen and "가을" not in "".join(seen) and "가을" not in out["texts"]["지난 일 0"]
 
 
