@@ -180,6 +180,11 @@ def scope_of(folder):
     return hashlib.sha256(str(folder).encode()).hexdigest()[:12]
 
 
+def door_of(scope):
+    """폴더마다 정해진 포트. 나가는 연결에 운영체제가 쓰는 32768번부터는 피한다. 겹치면 폴더가 이미 열려 있다고 잘못 안다."""
+    return 20000 + int(scope, 16) % 12000
+
+
 def digest(path):
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()

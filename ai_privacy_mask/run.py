@@ -31,7 +31,7 @@ from urllib.request import HTTPSHandler, Request, build_opener
 from card import Card, Unasked, message, stream
 from desk import Aside, Desk, DeskCard, guided, place
 import hand
-from room import GUARD, STUCK, Fault, Gone, Room
+from room import GUARD, STUCK, Fault, Gone, Room, door_of
 
 EVENTS = {"UserPromptSubmit": 120, "PreToolUse": 30, "PostToolUse": 300, "Stop": 300}  # 기다리는 초
 # 이보다 앞선 Claude Code는 붙여 넣은 그림을 훅에 알리지 않고, 더 앞선 것은 훅이 실패해도 그냥 보낸다
@@ -369,7 +369,7 @@ def serve(room, token, shape, way, desktop=False):
             pass  # 끊긴 연결의 긴 오류 글이 앱의 화면을 덮지 않게 한다
 
     # 폴더마다 정해진 문 하나. 같은 폴더를 두 번 열면 이름표를 서로 덮어쓰므로 둘째는 열리지 않게 한다.
-    server = Server(("127.0.0.1", 20000 + int(room.scope, 16) % 20000), Hook)
+    server = Server(("127.0.0.1", door_of(room.scope)), Hook)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 

@@ -16,7 +16,7 @@ from test_pieces import make, run  # 따로 까는 묶음에서는 여기서 엔
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "aegis/attach"))
 import hand
-from room import Fault, Room
+from room import Fault, Room, door_of, scope_of
 
 REAL = ("표도윤", "김민준", "30201", "010-9473-2816", "9473")
 
@@ -272,3 +272,8 @@ def test_이름표를_지우다_막혀도_다시_지울_수_있다(tmp_path, fol
     shutil.rmtree(home / "rooms")
     hand.forget(folder, home=home)
     assert not list((home / "guard/scopes").glob("*/book.json"))
+
+
+def test_폴더의_문은_다른_프로그램이_바깥에_걸_때_쓰는_자리를_피한다():
+    """운영체제는 나가는 연결에 32768번(윈도와 맥은 49152번)부터 쓴다. 겹치면 열려 있지 않은 폴더를 열려 있다고 한다."""
+    assert all(20000 <= door_of(scope_of(str(n))) < 32768 for n in range(5000))
