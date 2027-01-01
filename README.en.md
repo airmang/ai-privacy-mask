@@ -34,6 +34,11 @@ Try it on the made-up files in [example](example) first. Subfolders are included
 - **Only sessions opened with this command are masked.** To continue one, use `ai-privacy-mask ./records -- --continue` or `ai-privacy-mask ./records --app codex -- resume --last`, not `claude --resume` or `codex resume`.
 - **In the Claude desktop app**, open the folder the command prints in the Code tab yourself, and keep the command window open while you work. Other folders, the Chat tab, Cowork and voice input are not masked. It does not work with Team or Enterprise accounts. Tested on Windows, not yet on macOS.
 - **In Claude Code and the Claude desktop app, a confirmation card appears before anything is sent to the AI.** It lists the masked names and words that might be names. Type a missed name to mask it too; nothing is sent until you choose `이대로 보내기` (send as is). It returns only when new files or new names come up. Names the tool never noticed are not on the card, so open the copy as well. Codex and `-p` runs do not have it yet.
+
+  <img width="560" src="docs/images/confirm-card.png" alt="The confirmation card in the Claude desktop app. It points out one word that was not masked but might be a name, lists the three masked names, and offers: send as is, mask that word too, open the masked copy, or don't send.">
+
+  <sub>The Claude desktop app on Windows. All names and records are made up.</sub>
+
 - Without an AI app, `ai-privacy-mask copy ./records` makes a masked copy to upload yourself, and `ai-privacy-mask restore ./records returned.hwpx` puts the real values back. Text you type into another service is not masked.
 - With Codex, other hooks you have configured also run without approval in that session.
 - The tables linking tags to real values are stored unencrypted in `~/.aegis`, with the masked copies, for every folder you have used. Delete it once all results are out and you have no session to continue.
