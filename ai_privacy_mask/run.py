@@ -419,13 +419,13 @@ def desktop(args):
         except Fault as error:
             sys.exit(f"준비하지 못했습니다: {error}")
         place(room, f"http://127.0.0.1:{server.server_port}/", token, near())
-        say(
-            f"{room.report()}\n가린 사본을 준비했습니다. Claude 앱의 Code 탭에서 이 폴더를 열고, 믿는다고 고른 뒤 말을 거세요.\n\n"
-            f"  {room.work}\n\n"
-            "AI에 보내기 전에 가린 이름이 카드로 뜹니다. '이대로 보내기'를 골라야 나갑니다.\n"
-            "앱을 쓰는 동안 이 창을 열어 두세요. 다 쓰면 Ctrl+C로 닫습니다. 닫은 뒤에는 앱에서 아무것도 나가지 않습니다."
-        )
         try:
+            say(
+                f"{room.report()}\n가린 사본을 준비했습니다. Claude 앱의 Code 탭에서 이 폴더를 열고, 믿는다고 고른 뒤 말을 거세요.\n\n"
+                f"  {room.work}\n\n"
+                "AI에 보내기 전에 가린 이름이 카드로 뜹니다. '이대로 보내기'를 골라야 나갑니다.\n"
+                "앱을 쓰는 동안 이 창을 열어 두세요. 다 쓰면 Ctrl+C로 닫습니다. 닫은 뒤에는 앱에서 아무것도 나가지 않습니다."
+            )
             while True:
                 time.sleep(3600)
         except KeyboardInterrupt:
