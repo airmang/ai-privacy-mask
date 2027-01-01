@@ -4448,8 +4448,8 @@ def test_교사가_푼_말의_토막을_다시_묻지_않는다(monkeypatch):
 def test_교사가_알려_준_이름을_이름만_불러도_가린다(tmp_path):
     out = lambda n, text, **more: privacy.send(str(tmp_path / f"{n}.json"), True, {"t": text}, [], **more)["texts"]["t"]
     assert (
-        out(1, "한여름 과제 미제출. 여름는 다음 주에 낸다고 함", hide=["한여름"])
-        == "[학생1] 과제 미제출. [학생이름1]는 다음 주에 낸다고 함"
+        out(1, "한여름 과제 미제출. 여름이는 다음 주에 낸다고 함", hide=["한여름"])
+        == "[학생1] 과제 미제출. [학생이름1]이는 다음 주에 낸다고 함"
     )
     assert out(
         2,
