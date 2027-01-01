@@ -23,11 +23,13 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
 import tomllib
 from urllib.error import HTTPError
 from urllib.request import HTTPSHandler, Request, build_opener
 
 from card import Card, Unasked, message, stream
+from desk import Aside, Desk, DeskCard, guided, place
 import hand
 from room import GUARD, STUCK, Fault, Gone, Room
 
@@ -234,8 +236,42 @@ def for_codex(room, event, out):
     return out
 
 
-def serve(room, token, shape, way):
-    to, out = way
+def serve(room, token, shape, way, desktop=False):
+    to, out = way or (None, None)
+
+    def decide(path, body, left):
+        """AI로 나가려는 요청을 훅을 거치지 않은 글까지 마지막으로 가린다. (보낼 글, None)이나, 보내지 않고 대신 할 (None, (코드, 답, 꼴))을 준다."""
+        said = lambda code, data: (None, (code, json.dumps(data, ensure_ascii=False), "application/json"))
+        refuse = lambda why: said(400, {"type": "error", "error": {"type": "invalid_request_error", "message": why}})
+        try:
+            while True:
+                with room.lock:
+                    if not (room.smooth or path.startswith("/v1/messages")):  # 사용 기록처럼 AI에 묻는 것이 아닌 요청
+                        if room.broken or room.left_in(json.loads(body), every=True):
+                            return said(400, {})
+                        return body, None
+                    room.passed = True
+                    made = room.gate(room.past.strip(json.loads(body)) if room.past else json.loads(body))
+                    ask = room.card and room.card.turn(made, "count_tokens" in path)
+                    if not ask:
+                        made = guided(made, room.guide) if desktop else made
+                        return json.dumps(made, ensure_ascii=False).encode(), None
+                    if ask != "wait":
+                        answer = message(made.get("model"), ask)
+                        if made.get("stream"):
+                            return None, (200, stream(answer).decode(), "text/event-stream")
+                        return said(200, answer)
+                if not room.card.waiting(left):  # 잠그지 않고 기다려야 카드의 답이 들어온다
+                    raise Unasked
+        except Unasked:
+            return refuse(
+                "가린 이름을 아직 확인하지 않아 보내지 않았습니다. 할 말을 먼저 치고 확인 카드에 답해 주세요."
+            )
+        except Exception as error:
+            print(f"가리개 오류: {type(error).__name__}", file=sys.stderr)
+            return refuse("가리개가 답하지 않아 보내지 않았습니다.")
+
+    desk = Desk(room, decide) if desktop else None
 
     class Hook(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -247,63 +283,22 @@ def serve(room, token, shape, way):
             self.reply(200, {})
 
         def do_GET(self):
+            if desk:
+                return self.reply(404, {})
             if self.headers.get("upgrade"):  # 웹소켓은 살피지 못한다. Codex는 이 답을 받으면 보통 요청으로 보낸다
                 self.protocol_version = "HTTP/1.1"  # 1.0으로 답하면 몇 초 동안 다시 걸어 본다
                 return self.reply(426, {})
             self.forward(None)
 
         def forward(self, body):
-            """앱이 AI에 보내는 요청. 훅을 거치지 않은 글까지 여기서 마지막으로 가려 넘기고, 답은 그대로 흘린다."""
-            try:
-                if room.smooth:
-                    room.passed = True  # Codex는 창을 열 때 쓸 수 있는 AI의 목록부터 묻는다
-                while body:
-                    with room.lock:
-                        if room.smooth or self.path.startswith("/v1/messages"):
-                            room.passed = True
-                            made = room.gate(room.past.strip(json.loads(body)) if room.past else json.loads(body))
-                            if ask := room.card and room.card.turn(made, "count_tokens" in self.path):
-                                if ask == "wait":
-                                    pass
-                                elif made.get("stream"):
-                                    return self.reply(200, stream(message(made.get("model"), ask)), "text/event-stream")
-                                else:
-                                    return self.reply(200, message(made.get("model"), ask))
-                            else:
-                                body = json.dumps(made, ensure_ascii=False).encode()
-                        elif room.broken or room.left_in(
-                            json.loads(body), every=True
-                        ):  # 사용 기록처럼 AI에 묻는 것이 아닌 요청
-                            return self.reply(400, {})
-                        else:
-                            ask = None
-                    if not ask:
-                        break
-                    if not room.card.waiting(self.left):  # 잠그지 않고 기다려야 카드의 답이 들어온다
-                        raise Unasked
-            except Unasked:
-                return self.reply(
-                    400,
-                    {
-                        "type": "error",
-                        "error": {
-                            "type": "invalid_request_error",
-                            "message": "가린 이름을 아직 확인하지 않아 보내지 않았습니다. 할 말을 먼저 치고 확인 카드에 답해 주세요.",
-                        },
-                    },
-                )
-            except Exception as error:
-                print(f"가리개 오류: {type(error).__name__}", file=sys.stderr)
-                return self.reply(
-                    400,
-                    {
-                        "type": "error",
-                        "error": {
-                            "type": "invalid_request_error",
-                            "message": "가리개가 답하지 않아 보내지 않았습니다.",
-                        },
-                    },
-                )
+            """앱이 AI에 보내는 요청을 살펴 넘기고, 답은 그대로 흘린다."""
+            if room.smooth:
+                room.passed = True  # Codex는 창을 열 때 쓸 수 있는 AI의 목록부터 묻는다
+            if body:
+                body, said = decide(self.path, body, self.left)
+                if said:
+                    code, text, kind = said
+                    return self.reply(code, text.encode(), kind)
             headers = {
                 k: v
                 for k, v in self.headers.items()
@@ -332,12 +327,18 @@ def serve(room, token, shape, way):
 
         def do_POST(self):
             body = self.rfile.read(int(self.headers.get("content-length", 0)))
-            if self.path != "/":
+            if self.path not in ("/", "/app") and not desk:
                 return self.forward(body)
             if not secrets.compare_digest(self.headers.get("authorization", ""), f"Bearer {token}"):
                 return self.reply(403, {})
             try:
+                if self.path not in ("/", "/app") or self.path == "/app" and not desk:
+                    return self.reply(404, {})  # 앱의 대화를 열어 둔 채 같은 폴더를 터미널로 열면 가리기 전의 글이 온다
                 event = json.loads(body)
+                if self.path == "/app":
+                    return self.reply(200, desk.answer(event))
+                if desk and (said := desk.hook(event)):
+                    return self.reply(200, said)
                 self.reply(200, shape(room, event, room.answer(event, self.left)))
             except Exception as error:  # 실패를 알려야 앱이 막는다. 내용은 적지 않는다
                 print(f"가리개 오류: {type(error).__name__}", file=sys.stderr)
@@ -388,10 +389,54 @@ def straight(program):
     return [target] if found[2].lower() == "exe" else [shutil.which("node") or "node", target]
 
 
+DESKTOP = "claude-desktop"
 APPS = {"claude": (claude, lambda room, event, out: out), "codex": (codex, for_codex)}
 
 
 SITES = {"claude": "https://code.claude.com/docs", "codex": "https://github.com/openai/codex"}
+
+
+def desktop(args):
+    """앱은 선생님이 연다. 우리는 가린 사본과 문을 준비하고, 창을 닫을 때까지 기다린다."""
+    room, token = Room(args.folder, args.home, args.app, args.guard), secrets.token_urlsafe(24)
+    try:
+        if "review" not in room.features:
+            sys.exit("이 가리개로는 확인 카드를 띄울 수 없어 데스크톱 앱에서 쓸 수 없습니다.")
+        room.passed, room.card = False, DeskCard(room)
+        room.past = room.card
+        try:
+            server = serve(room, token, APPS["claude"][1], None, desktop=True)
+        except OSError:
+            sys.exit("이 폴더는 이미 열려 있습니다. 먼저 연 창을 닫아 주세요.")
+        say = lambda text: print(text, file=sys.stderr, flush=True)
+        say("자료를 가리는 중입니다…")
+        try:
+            if args.roster:
+                room.learn(args.roster.resolve())
+            with room.lock:
+                for name in room.bring()[1]:
+                    room.tell("가릴 수 없어 넣지 않은 파일", name)
+        except Fault as error:
+            sys.exit(f"준비하지 못했습니다: {error}")
+        place(room, f"http://127.0.0.1:{server.server_port}/", token, near())
+        say(
+            f"{room.report()}\n가린 사본을 준비했습니다. Claude 앱의 Code 탭에서 이 폴더를 열고, 믿는다고 고른 뒤 말을 거세요.\n\n"
+            f"  {room.work}\n\n"
+            "AI에 보내기 전에 가린 이름이 카드로 뜹니다. '이대로 보내기'를 골라야 나갑니다.\n"
+            "앱을 쓰는 동안 이 창을 열어 두세요. 다 쓰면 Ctrl+C로 닫습니다. 닫은 뒤에는 앱에서 아무것도 나가지 않습니다."
+        )
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            pass
+        with room.lock:
+            room.collect()
+            say(room.report())
+        server.shutdown()
+    finally:
+        room.close_view()
+        room.guard.close()
 
 
 def edition():
@@ -409,11 +454,12 @@ def main():
     rest = argv[at + 1 :]
     parser = argparse.ArgumentParser(
         prog="ai-privacy-mask",
-        usage="%(prog)s <폴더> [--app claude|codex] [--roster 명단.csv] [-- 앱에 넘길 것]",
+        usage="%(prog)s <폴더> [--app claude|codex|claude-desktop] [--roster 명단.csv] [-- 앱에 넘길 것]",
         description="폴더의 이름과 번호를 가린 사본으로 Claude Code나 Codex를 엽니다. 원본은 바뀌지 않고, 결과는 진짜 이름으로 되돌려 그 폴더의 'AI 결과'에 둡니다.",
         epilog="""예:
   ai-privacy-mask 상담자료 --roster 명단.csv     명단의 이름까지 가리고 Claude Code를 엽니다
   ai-privacy-mask 상담자료 --app codex           Codex를 엽니다
+  ai-privacy-mask 상담자료 --app claude-desktop  Claude 데스크톱 앱의 Code 탭에서 쓸 폴더를 준비합니다
   ai-privacy-mask 상담자료 -- --continue         지난 대화를 이어 엽니다
   ai-privacy-mask copy 상담자료                  AI 앱 없이 가린 사본만 만듭니다
 
@@ -421,7 +467,7 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("folder", type=Path, metavar="폴더", help="AI에게 맡길 자료가 있는 폴더")
-    parser.add_argument("--app", choices=APPS, default="claude", help="열 앱 (기본: claude)")
+    parser.add_argument("--app", choices=[*APPS, DESKTOP], default="claude", help="열 앱 (기본: claude)")
     parser.add_argument("--version", action="version", version=f"%(prog)s {edition()}")
     parser.add_argument(
         "--roster", type=Path, metavar="명단", help="학생 명단(csv, xlsx, xls, cell). 넣으면 놓치는 이름이 줄어듭니다"
@@ -451,6 +497,10 @@ def main():
         parser.error("이름표를 두는 곳(--home)과 자료 폴더가 겹칩니다. 자료 폴더 밖의 자리를 주세요.")
     if args.roster and not args.roster.is_file():
         parser.error(f"명단 파일이 없습니다: {args.roster}")
+    if args.app == DESKTOP:
+        if rest:
+            parser.error("데스크톱 앱에는 넘길 것을 적을 수 없습니다.")
+        return desktop(args)
     program = shutil.which(args.app)
     if not program:
         parser.error(f"{args.app} 명령을 찾지 못했습니다. 설치한 뒤 새 터미널에서 다시 열어 주세요: {SITES[args.app]}")
@@ -587,7 +637,8 @@ def main():
                     print(room.restore(line), end="", flush=True)
             code = process.wait()
         else:
-            code = subprocess.run(command, cwd=room.work, env=env).returncode
+            with Aside(room):
+                code = subprocess.run(command, cwd=room.work, env=env).returncode
     finally:
         if hasty := bool(
             behind and behind.is_alive()

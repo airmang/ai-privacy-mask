@@ -999,7 +999,7 @@ class Room:
             if kind in ("input_image", "input_file", "input_audio"):
                 return blind
             # 앱과 AI가 쓴 글에서는 아는 이름만 본다
-            if value.get("role") == "developer" and find:
+            if value.get("role") in ("developer", "system") and find:
                 find = None
             if value.get("role") == "assistant" or kind.endswith(
                 ("reasoning", "_call", "_tools", "tool_search_output")
