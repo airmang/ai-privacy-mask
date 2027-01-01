@@ -656,31 +656,63 @@ def share(pieces: list[str], after: str) -> list[str]:
     return made
 
 
+def rewrite(lines: list[list], change) -> list:
+    """줄마다 나눈 글 조각(.text)을 바꾸고, 바꾼 조각을 돌려준다. 줄바꿈 앞뒤의 말은 붙은 말이 아니므로 줄마다 따로 이어 본다."""
+    touched = []
+    for pieces in lines:
+        was = [piece.text or "" for piece in pieces]
+        text = "".join(was)
+        if not text or (new := change(text)) == text:
+            continue
+        made = [change(piece) for piece in was]
+        if "".join(made) != new:  # 이름이 조각 둘에 걸쳤거나, 문단으로 볼 때와 조사가 다르다
+            made = share(was, new)
+        for piece, old, word in zip(pieces, was, made):
+            if old != word:
+                piece.text = word
+                touched.append(piece)
+    return touched
+
+
+def _lines(group, above: bool = False) -> list[list]:
+    """문단이나 칸의 글 조각을 줄바꿈에서 나눈 줄마다. above면 본문 대신 윗주를 준다."""
+    found = [[]]
+    for node in group.iter(MAIN + "t", DRAW + "t", DRAW + "br"):
+        if node.tag == DRAW + "br":
+            found.append([])
+        elif (node.getparent().tag == MAIN + "rPh") == above:
+            found[-1].append(node)
+    return found
+
+
+def spoken(root) -> list[str]:
+    """차트의 글. 문단마다 이어 읽고, 저장된 값은 하나씩 읽는다."""
+    return [
+        "\n".join("".join(t.text or "" for t in line) for line in _lines(node))
+        if node.tag == DRAW + "p"
+        else node.text or ""
+        for node in root.iter(DRAW + "p", "{http://schemas.openxmlformats.org/drawingml/2006/chart}v")
+    ]
+
+
+def reworded(part: bytes, change) -> bytes:
+    root, touched = _xml(part), False
+    # 본문과 윗주는 따로 잇는다
+    for group in root.iter(MAIN + "si", MAIN + "is", MAIN + "text", DRAW + "p"):
+        for above in (False, True):
+            touched = bool(rewrite(_lines(group, above), change)) or touched
+    return _bytes(root) if touched else part
+
+
 def reword(data: bytes, change) -> bytes:
     """칸, 메모, 도형의 글을 바꾼다. 한 글이 여러 조각으로 나뉘어 있어도 이어서 본다."""
     parts = _parts(data)
     for name, part in parts.items():
-        if not re.match(
+        if re.match(
             r"(?:xl/(?:sharedStrings|comments|worksheets|drawings|diagrams|charts)|ppt/(?!theme|slides/|notesSlides/))[^.]*\.xml$",
             name,
         ):
-            continue
-        root, touched = _xml(part), False
-        # 본문과 윗주는 따로 잇는다
-        for group, above in (
-            (g, a) for g in root.iter(MAIN + "si", MAIN + "is", MAIN + "text", DRAW + "p") for a in (False, True)
-        ):
-            pieces = [t for t in group.iter(MAIN + "t", DRAW + "t") if (t.getparent().tag == MAIN + "rPh") == above]
-            text, new = "".join(t.text or "" for t in pieces), change("".join(t.text or "" for t in pieces))
-            if new == text:
-                continue
-            made = [change(t.text or "") for t in pieces]
-            if "".join(made) != new:
-                made = share([t.text or "" for t in pieces], new)
-            for node, word in zip(pieces, made):
-                node.text, touched = word, True
-        if touched:
-            parts[name] = _bytes(root)
+            parts[name] = reworded(part, change)
     return _pack(parts)
 
 
@@ -729,12 +761,11 @@ def drawn(data: bytes) -> list[str]:
         for node in root.iter(etree.Element):
             kind = etree.QName(node).localname
             if node.tag == DRAW + "p" or node.tag in (MAIN + "text", MAIN + "si", MAIN + "is"):
-                pieces = [
-                    (t.getparent().tag == MAIN + "rPh", "\n" if t.tag == DRAW + "br" else t.text or "")
-                    for t in node.iter(DRAW + "t", DRAW + "br", MAIN + "t")
-                ]
                 # 윗주를 본문에 이으면 전화번호나 이름이 다른 글이 된다
-                found += ["".join(text for above, text in pieces if above == which) for which in (False, True)]
+                found += [
+                    "\n".join("".join(t.text or "" for t in line) for line in _lines(node, above))
+                    for above in (False, True)
+                ]
             elif node.tag == MAIN + "f":  # 칸에서 읽은 수식과 같은 꼴이라야 두 번 읽지 않는다
                 found.append("=" + (node.text or ""))
             elif kind.endswith(("Header", "Footer")):

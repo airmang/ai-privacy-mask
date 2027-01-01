@@ -3,20 +3,33 @@ on: [push, pull_request, workflow_call]
 permissions:
   contents: read
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install ruff==0.16.9
+      - run: ruff check ai_privacy_mask tests
+      - run: ruff format --check ai_privacy_mask tests/engine
   test:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         extra: ["", "[photo]"]
+        python: ["3.12"]
+        include:
+          - {os: ubuntu-latest, extra: "[photo]", python: "3.13"}
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - run: pip install ".${{ matrix.extra }}" pytest
       - run: python -m pytest -q tests
       - run: python rpp/conformance/run.py -- ai-privacy-mask-guard --home ./pairs-school

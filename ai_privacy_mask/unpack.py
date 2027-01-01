@@ -18,6 +18,7 @@ MAIN = {".xlsx": "spreadsheetml.sheet", ".pptx": "presentationml.presentation"}
 def modern(source: Path, ext: str) -> bytes:
     """xls와 한셀(cell), 매크로나 서식 파일(xlsm, xltx, pptm, ppsx 등)을 xlsx, pptx로 바꾼다. 매크로는 버린다."""
     data = source.read_bytes()
+    privacy._fits(data)
     if data[:2] == b"PK":  # 이름만 xls인 xlsx도 있다
         return plain(_bare(data, ext))
     if source.suffix.lower() == ".cell":  # 한셀 2010 이하이거나 암호가 걸렸다. 엑셀과 속이 달라 xlrd도 열지 못한다

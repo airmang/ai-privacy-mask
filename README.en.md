@@ -2,6 +2,8 @@
 
 [한국어](README.md)
 
+[![test](https://github.com/airmang/ai-privacy-mask/actions/workflows/test.yml/badge.svg)](https://github.com/airmang/ai-privacy-mask/actions/workflows/test.yml) [![PyPI](https://img.shields.io/pypi/v/ai-privacy-mask)](https://pypi.org/project/ai-privacy-mask/)
+
 A command-line tool that masks personal data on your own computer before you hand files to Claude Code or Codex. Point it at a folder: it makes a copy with the names, phone numbers, student numbers and other personal data it finds replaced by tags like `[학생1]` (student 1) and `[전화1]` (phone 1), and opens the AI there. In the files the AI produces, it turns the tags back into the real values. It also includes [RPP](rpp/README.en.md), an open draft protocol for connecting the masker to other agents.
 
 <picture>
@@ -9,10 +11,10 @@ A command-line tool that masks personal data on your own computer before you han
   <img width="680" src="docs/images/before-after-light.png" alt="A Korean counselling note. The name and phone number in the original become [학생1] and [전화1] in the copy the AI reads, and turn back into the real values in the file the AI wrote. Made-up data.">
 </picture>
 
-Finding and replacing happens on your computer. Your original files are not changed.
+Finding and replacing happens on your computer. Your original files are not changed. Text goes to another server only if you connect a school-run model yourself with `SCHOOL_LLM_URL`.
 
 > [!IMPORTANT]
-> This is an early version and **names it misses do reach the AI**: about 9 in 100 in our 850 made-up Korean school texts, or about 6 in 100 with a roster of every student mentioned. We don't know the rate on real records. It targets Korean school documents only, and its on-screen messages are in Korean. Read the [known limits](docs/막지-못하는-것.md) (in Korean) before using real data.
+> This is an early version and **names it misses do reach the AI**: about 11 in 100 in our made-up Korean school texts, which are heavy on hard names, or about 7 in 100 with a roster of every student mentioned. We don't know the rate on real records. It targets Korean school documents only, and its on-screen messages are in Korean. Read the [known limits](docs/막지-못하는-것.md) (in Korean) before using real data.
 
 ## Install and run
 
@@ -31,6 +33,17 @@ Try it on the made-up files in [example](example) first. Subfolders are included
 - **Only sessions opened with this command are masked.** To continue one, use `ai-privacy-mask ./records -- --continue` or `ai-privacy-mask ./records --app codex -- resume --last`, not `claude --resume` or `codex resume`.
 - With Codex, other hooks you have configured also run without approval in that session.
 - The tables linking tags to real values are stored unencrypted in `~/.aegis`, with the masked copies, for every folder you have used. Delete it once all results are out and you have no session to continue.
+
+## Accuracy
+
+Measured with 0.1.14 on 553 made-up Korean school texts (1,136 names), weighted towards hard names.
+
+| | Without a roster | With a student roster |
+|---|---:|---:|
+| Names in the text that were masked | 89.4% | 93.0% |
+| Masked names that were really names | 93.4% | 93.2% |
+
+The texts and the scorer are [public](benchmark), so you can reproduce these numbers. It is weakest on one-syllable given names and names that are also ordinary words.
 
 ## What it covers
 
@@ -52,13 +65,13 @@ uv tool install --reinstall "ai-privacy-mask[photo]"
 
 If you installed 0.1.12 or earlier from the GitHub address, update once with `uv tool install --reinstall ai-privacy-mask` (or the photo command above). After that, use `uv tool upgrade ai-privacy-mask`.
 
-What the two apps send to the AI also goes through this tool, so names in your prompts and in command output are checked again before they leave. Connections it cannot route this way, such as Bedrock and Vertex, are refused. It does not mask the apps' own telemetry.
+What the two apps send to the AI also goes through this tool, so names in your prompts and in command output are checked again before they leave. Connections it cannot route this way, such as Bedrock and Vertex, are refused. It does not mask the apps' own telemetry. It is not an OS-level sandbox either: it cannot stop a program the AI writes from sending data to the internet on its own.
 
 Masked data can still identify people. Using this tool does not by itself make you compliant with privacy law or your institution's rules.
 
 ## Contributing
 
-Issues and pull requests are welcome in English or Korean: names it missed, install problems, support for other languages, fields or agents. **Don't post real personal data.** The scorer and 553 of the 850 test texts are in [benchmark](benchmark). To report a way data leaks out, see [SECURITY.md](SECURITY.md).
+Issues and pull requests are welcome in English or Korean: names it missed, install problems, support for other languages, fields or agents. **Don't post real personal data.** The scorer and 553 of the 850 test texts are in [benchmark](benchmark). To report a way data leaks out, see [SECURITY.md](SECURITY.md). Setup and test commands are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 The messages between the masker and the AI app are defined separately as [RPP](rpp/README.en.md), a draft protocol, so either side can be swapped. To use only the masker from your own program, run `ai-privacy-mask-guard --home <folder>` as a subprocess; see the [example host](rpp/examples/host.py).
 

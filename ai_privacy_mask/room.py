@@ -7,6 +7,7 @@
 """
 
 import base64
+from contextlib import suppress
 import csv
 import hashlib
 import importlib
@@ -50,7 +51,7 @@ STRAYED = "이 대화가 가리개를 거치지 않고 나가 여기서 멈췄�
 WITH_PHOTOS = 'uv tool install --reinstall "ai-privacy-mask[photo]"'
 UNSEEN = "(여기서는 보여 주지 않는 그림입니다)"
 WIPED = "(가리지 못해 지운 내용)"
-# 요청에서 글이 아닌 칸
+# 요청에서 앱이 정한 값이 적히는 칸. 도구 설명에서는 선생님이 정한 칸의 이름일 수도 있어, 안에 다른 칸이 들었으면 그 안도 본다(kept)
 KEPT = {
     "type",
     "id",
@@ -71,6 +72,16 @@ KEPT = {
     "phase",
     "prompt_cache_key",
 }
+WHOLE = {"metadata", "cache_control", "required", "text_provenance"}
+
+
+def kept(key, value):
+    """살피지 않고 그대로 두는 칸인지."""
+    if key in WHOLE:  # 도구의 칸 이름이 metadata일 수도 있다. 그때는 설명이 든 꼴이다
+        return not (isinstance(value, dict) and value.keys() & {"description", "properties", "items"})
+    return key in KEPT and not isinstance(value, (dict, list))
+
+
 # 글자로 바꿔 적은 파일(base64). 앱이 긴 출력의 가운데를 잘라 첫머리가 없을 수도 있으므로, 무엇인지 묻지 않고 긴 덩어리면 지운다.
 # 한 줄로 길거나, 긴 줄이 여럿 이어진 것. json에 담기면 줄바꿈이 \\n으로 적힌다
 BLOB = re.compile(
@@ -201,7 +212,10 @@ def as_xlsx(path, room):
     if kind == ".xlsx":
         try:
             with zipfile.ZipFile(path) as file:
-                if b"AlternateContent" not in file.read("xl/styles.xml"):
+                if (
+                    file.getinfo("xl/styles.xml").file_size > 50 << 20  # 터무니없이 크게 풀리는 것은 가리개가 거절한다
+                    or b"AlternateContent" not in file.read("xl/styles.xml")
+                ):
                     return path
         except (KeyError, zipfile.BadZipFile):
             return path  # 읽을 수 있는지는 가리개가 본다
@@ -243,6 +257,11 @@ def is_text(path):
         return False
 
 
+def one_name(text):
+    """되돌린 이름을 폴더나 파일 하나의 이름으로 쓸 꼴. 진짜 이름에 든 빗금이 다른 폴더를 가리키지 않게 한다."""
+    return re.sub(r"[/\\\0]", "_", text) if text.strip(". ") else "_"
+
+
 def vacant(path):
     """이미 있는 파일을 덮지 않는 자리."""
     target, n = path, 1
@@ -282,6 +301,8 @@ class Room:
         self.base = home / "rooms" / (self.scope + other)
         self.work = self.base / "work"
         self.work.mkdir(parents=True, exist_ok=True)
+        with suppress(OSError):  # 되돌린 결과와 명단이 잠시 놓이는 곳이라 이 PC의 다른 사용자가 읽지 못하게 한다
+            self.base.chmod(0o700)
         self.home = home
         self.state_file = self.base / "state.json"
         self.state = (
@@ -322,6 +343,7 @@ class Room:
             p
             for p in sorted(self.work.rglob("*"))
             if p.is_file()
+            and not p.is_symlink()  # 폴더 밖의 파일을 결과라며 옮기지 않는다
             and not any(part.startswith(".") or part == "__pycache__" for part in p.relative_to(self.work).parts)
         ]
 
@@ -798,11 +820,8 @@ class Room:
                         made, name, note = self.back(path, Path(room))
                         target = self.folder.joinpath(
                             RESULTS,
-                            *(
-                                self.restore(p).replace("/", "_")
-                                for p in (parts[1:] if parts[:1] == (RESULTS,) else parts)
-                            ),
-                            name,
+                            *(one_name(self.restore(p)) for p in (parts[1:] if parts[:1] == (RESULTS,) else parts)),
+                            one_name(name),
                         )
                         target.parent.mkdir(parents=True, exist_ok=True)
                         last, stamp_there = self.placed.get(rel, (None, None))
@@ -836,7 +855,7 @@ class Room:
                 "restore", {"scope": self.scope, "files": [{"id": "0", "path": str(path), "out": str(room)}]}
             )
             return answer["files"][0]["path"], answer["files"][0]["name"], note(answer)
-        made, name = room / "made", self.restore(path.name).replace("/", "_")
+        made, name = room / "made", self.restore(path.name)
         try:
             answer = self.guard.call(
                 "restore",
@@ -862,9 +881,10 @@ class Room:
 
         어느 칸에 무엇이 실릴지 앱이 정하므로 모두 보고, 글이 아닌 것(KEPT)만 뺀다.
         앱의 지시문과 도구 설명은 길고 모두 앱이 쓴 것이고, AI가 쓴 글은 가린 것을 보고 쓴 것이라, 아는 이름이 남았는지만 본다.
+        지시문에는 앱이 지난 일을 적어 둔 기억도 실리므로, 아직 나온 적 없는 명단의 이름까지 본다.
         AI가 생각한 글은 한 글자만 바뀌어도 거절된다. 뒤늦게 안 이름이 들었으면 그 생각을 통째로 뺀다."""
         self.settled()
-        texts = set()  # (글, 이름을 새로 찾아볼 것인지)
+        texts = set()  # (글, 이름을 새로 찾아볼 것인지. None은 명단의 이름까지만)
 
         def walk(value, change, find=True):
             if isinstance(value, str):
@@ -891,12 +911,15 @@ class Room:
             if kind in ("input_image", "input_file", "input_audio"):
                 return blind
             # 앱과 AI가 쓴 글에서는 아는 이름만 본다
-            find &= value.get("role") not in ("assistant", "developer") and not kind.endswith(
+            if value.get("role") == "developer" and find:
+                find = None
+            if value.get("role") == "assistant" or kind.endswith(
                 ("reasoning", "_call", "_tools", "tool_search_output")
-            )
+            ):
+                find = False
             return {
                 k: v
-                if k in KEPT or k == "data" and kind in ("base64", "redacted_thinking")
+                if kept(k, v) or k == "data" and kind in ("base64", "redacted_thinking")
                 else packed(v, change)
                 if k in CALLS and kind.endswith(("_call", "_use"))
                 else walk(v, change, find)
@@ -933,13 +956,23 @@ class Room:
             made = called(inner, change)
             return value if made == inner else json.dumps(made, ensure_ascii=False)
 
+        def finish(made):
+            """가린 요청을 한 번 더 살핀다. 위에서 훑는 법에 빠진 칸이 생겨도 아는 이름이 나가지 않게, 모든 글을 따로 모아 본다."""
+            if self.left_in(made, {self.seen[key] for key in texts}):
+                raise Fault("가리지 못한 값이 남았습니다.")
+            return made
+
         def both(change):
             return {
                 k: v
-                if k in KEPT
+                if kept(k, v)
                 else called(v, change, True)
                 if k in ("text", "output_config", "output_format")  # 선생님이 적은 답의 꼴이 들어 있다
-                else walk(v, change, k not in ("system", "instructions", "tools", "client_metadata"))
+                else walk(
+                    v,
+                    change,
+                    None if k in ("system", "instructions") else k not in ("tools", "client_metadata"),
+                )
                 for k, v in body.items()
             }
 
@@ -955,17 +988,24 @@ class Room:
             self.grown = False
             fresh = [key for key in texts if key not in self.seen]
             if not fresh:
-                return both(lambda text, find: self.seen[text, find])
+                return finish(both(lambda text, find: self.seen[text, find]))
             left = set(
                 self.guard.call(
                     "check", {"scope": self.scope, "texts": {str(n): plain(text) for n, (text, _) in enumerate(fresh)}}
                 )["left"]
             )
-            todo = [key for n, key in enumerate(fresh) if str(n) in left or key[1] and not self.noted(key[0])]
+            listed = "roster" in {**self.state, **self.by}  # 지난번에 넣은 명단은 state에 있다
+            named = {key for n, key in enumerate(fresh) if str(n) in left}
+            todo = [
+                key
+                for key in fresh
+                if key in named or (listed if key[1] is None else key[1]) and not self.noted(key[0])
+            ]
             made = (
                 self.mask(
                     {str(n): plain(text) for n, (text, _) in enumerate(todo)},
-                    [str(n) for n, (text, _) in enumerate(todo) if self.noted(text)],
+                    # 아는 이름이 든 지시문에는 학생 이야기가 적힌 것이라 다른 이름도 찾는다
+                    [str(n) for n, key in enumerate(todo) if key[1] is None and key not in named or self.noted(key[0])],
                 )
                 if todo
                 else {}
@@ -973,6 +1013,36 @@ class Room:
             self.seen |= {key: key[0] for key in fresh} | {
                 key: key[0] if made[str(n)] == plain(key[0]) else made[str(n)] for n, key in enumerate(todo)
             }
+
+    def left_in(self, body, known=frozenset(), every=False):
+        """요청에 아는 이름이나 번호가 남았는지. known은 이미 살핀 글이다. 앱이 정한 칸(KEPT)의 값과 도구의 칸 이름은 보지 않는다.
+
+        every는 AI에 묻는 것이 아닌 요청이다. 막아도 일이 멈추지 않으므로 칸의 이름과 숫자까지 모두 본다."""
+        found = set()
+
+        def gather(value, keys=True):
+            if isinstance(value, str):
+                found.add(value)
+            elif every and isinstance(value, (int, float)) and not isinstance(value, bool):
+                found.add(str(value))
+            elif isinstance(value, list):
+                for v in value:
+                    gather(v, keys)
+            elif isinstance(value, dict):
+                found.update(
+                    k for k in value if every or keys and not re.fullmatch("[a-z_]+", k)
+                )  # type 같은 API의 칸 이름은 뺀다
+                for k, v in value.items():
+                    if (
+                        every
+                        or not kept(k, v)
+                        and not (k == "data" and value.get("type") in ("base64", "redacted_thinking"))
+                    ):
+                        gather(v, keys and k != "tools")
+
+        gather(body)
+        texts = {str(n): plain(text) for n, text in enumerate(sorted(found - known))}
+        return bool(texts) and not self.guard.call("check", {"scope": self.scope, "texts": texts})["clean"]
 
     # ── 훅 ──────────────────────────────────────────────────────────────
 

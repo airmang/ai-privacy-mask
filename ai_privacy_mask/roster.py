@@ -27,7 +27,8 @@ TASK = re.compile(r"(?:업무|사무)(?:내용|내역)?$")  # '주요 업무', '
 WHO = re.compile(NAME.pattern + r"|교사명|담당자|담당교사")
 SUBJECT = re.compile(r"교과목?|과목|직위|직급|연번|순번?|번호|No\.?", re.I)
 ORDER = re.compile(r"번호|번|출석번호")
-PERSON = re.compile(r"[가-힣]{2,5}|[A-Za-z][A-Za-z .'-]{1,39}")
+LATIN = "A-Za-z\u00c0-\u024f\u1e00-\u1eff"  # José, Nguyễn처럼 부호가 붙은 글자까지
+PERSON = re.compile(rf"[가-힣]{{2,5}}|[{LATIN}][{LATIN} .'-]{{1,39}}")
 LIKELY = 0.1  # 등록된 이름이라 그냥 글에서 이름을 찾을 때(privacy.SURE)보다 낮게 잡는다
 
 
@@ -173,7 +174,7 @@ def read(path: str) -> dict:
     people, skipped, seen = [], [], {}
 
     def take(row, name, number, order, at=None):
-        text = str(row[name] if name < len(row) and row[name] is not None else "").strip()
+        text = privacy.compose(str(row[name] if name < len(row) and row[name] is not None else "").strip())
         joined = re.sub(r"\s", "", text) if re.fullmatch(r"[가-힣\s]+", text) else text
         if (
             not joined
@@ -413,7 +414,7 @@ def fill(source_path: str, target_path: str, roster_path: str, list_id: str = ""
         raise EditError("한글(.hwpx)과 엑셀(.xlsx) 문서에서만 명단을 채울 수 있습니다.")
     people, _ = load(roster_path, list_id)
     if not people:
-        raise EditError('등록된 학생 명단이 없습니다. 왼쪽 "업무"의 학생 명단에서 먼저 넣어 주세요.')
+        raise EditError('등록된 학생 명단이 없습니다. 왼쪽 "교무수첩"의 학생 명단에서 먼저 넣어 주세요.')
     edit._new_target(source, target)
     # 번호 칸이 없는 명단은 학번의 끝이 번호다. 모두 읽힐 때만 쓴다. 섞이면 차례로 준 번호와 겹친다
     if not any(p.get("no") for p in people):
