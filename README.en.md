@@ -31,16 +31,18 @@ ai-privacy-mask ./records --roster students.csv  # misses fewer names
 Try it on the made-up files in [example](example) first. Subfolders are included, so keep the roster outside the folder. Results are saved in a folder named `AI 결과` inside yours. If the AI mixes up tags, names can come back wrong, so check results against the originals.
 
 - **Only sessions opened with this command are masked.** To continue one, use `ai-privacy-mask ./records -- --continue` or `ai-privacy-mask ./records --app codex -- resume --last`, not `claude --resume` or `codex resume`.
+- **In Claude Code, a confirmation card appears before anything is sent to the AI.** It lists the masked names and words that might be names. Type a missed name to mask it too; nothing is sent until you choose `이대로 보내기` (send as is). It returns only when new files or new names come up. Names the tool never noticed are not on the card, so open the copy as well. Codex and `-p` runs do not have it yet.
+- Without an AI app, `ai-privacy-mask copy ./records` makes a masked copy to upload yourself, and `ai-privacy-mask restore ./records returned.hwpx` puts the real values back. Text you type into another service is not masked.
 - With Codex, other hooks you have configured also run without approval in that session.
 - The tables linking tags to real values are stored unencrypted in `~/.aegis`, with the masked copies, for every folder you have used. Delete it once all results are out and you have no session to continue.
 
 ## Accuracy
 
-Measured with 0.1.14 on 553 made-up Korean school texts (1,136 names), weighted towards hard names.
+Measured with 0.2.0 on 553 made-up Korean school texts (1,136 names), weighted towards hard names.
 
 | | Without a roster | With a student roster |
 |---|---:|---:|
-| Names in the text that were masked | 89.4% | 93.0% |
+| Names in the text that were masked | 89.4% | 93.1% |
 | Masked names that were really names | 93.4% | 93.2% |
 
 The texts and the scorer are [public](benchmark), so you can reproduce these numbers. It is weakest on one-syllable given names and names that are also ordinary words.

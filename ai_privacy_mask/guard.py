@@ -150,6 +150,10 @@ class Guard:
         try:
             if method != "initialize" and not self.ready:
                 raise Fault(-32001)
+            if method == "aegis/free":
+                return self.free(p["scope"], p["marks"])
+            if method == "aegis/doubts":
+                return self.doubts(p["scope"], p["files"], p["texts"])
             if method not in PARAMS:
                 raise Fault(-32601)
             if method == "initialize" and isinstance(p, dict) and "protocol" in p and p["protocol"] != VERSION:
@@ -235,7 +239,9 @@ class Guard:
                 }
             return result
         if method == "review":
-            return {"pairs": pairs(privacy.Book(self.book(scope)))}
+            book = privacy.Book(self.book(scope))  # 이름인지 애매한 것부터 보인다
+            book.pairs.sort(key=lambda p: not p.get("unsure"))
+            return {"pairs": pairs(book)}
 
         ids = set(p.get("texts", {}))
         for file in p.get("files", []):
@@ -319,6 +325,40 @@ class Guard:
             )
             book.save()
         return {"refused": [i for i, word in enumerate(p.get("free", [])) if word.strip() in refused]}
+
+    def free(self, scope, marks):
+        """아직 AI에 보내지 않은 표시를 푼다. 규격의 free는 표시를 준 말을 풀지 않아 따로 둔다. 짝은 남겨 같은 표시를 다른 말에 주지 않는다."""
+        if scope not in self.opened:
+            raise Fault(-32003)
+        self.discard(scope)
+        book = privacy.Book(self.book(scope))
+        words = {p["real"] for p in book.pairs if p["fake"] in marks}
+        path = self.folder(scope) / "teach.json"
+        settings = self.settings(scope)
+        if set(settings.get("hide", [])) & words:  # 카드에 잘못 적어 가린 말
+            save(path, {**settings, "hide": [w for w in settings["hide"] if w not in words]})
+        book.keep = list(dict.fromkeys([*book.keep, *sorted(words)]))
+        book.save()
+        return {}
+
+    def doubts(self, scope, files, texts):
+        """보낼 사본에 가리지 않고 남은, 이름일 수 있는 말(이름 같은 것부터)과 사본에 든 표시. 규격의 mask는 가린 것만 알려 따로 둔다.
+        files는 [{"id", "path", "name"}], texts는 {번호: 글}(첫 줄이 이름인, 사진에서 읽은 글)."""
+        if scope not in self.opened:
+            raise Fault(-32003)
+        book, words, marks = privacy.Book(self.book(scope)), {}, set()
+        flat = lambda name: privacy.parted(name)[0].replace("\\", " ").replace("/", " ")  # 폴더 이름도 나간다
+        made = [(f["id"], flat(f["name"]), *privacy.extract(Path(f["path"]))) for f in files]
+        for key, text in texts.items():
+            title, *lines = text.split("\n")
+            made.append((key, title, lines, []))
+        for key, name, lines, grids in made:
+            found, shown = privacy.doubts(book, name, lines, grids)
+            marks |= shown
+            for item in found:
+                if item["chance"] > words.get(item["word"], {"chance": -1})["chance"]:
+                    words[item["word"]] = {"id": key, **item}
+        return {"words": sorted(words.values(), key=lambda w: -w["chance"]), "marks": sorted(marks)}
 
     def receipts(self, scope):
         return json.loads(self.book(scope).read_text(encoding="utf-8")).get("commits", {})

@@ -28,7 +28,7 @@ WHO = re.compile(NAME.pattern + r"|교사명|담당자|담당교사")
 SUBJECT = re.compile(r"교과목?|과목|직위|직급|연번|순번?|번호|No\.?", re.I)
 ORDER = re.compile(r"번호|번|출석번호")
 LATIN = "A-Za-z\u00c0-\u024f\u1e00-\u1eff"  # José, Nguyễn처럼 부호가 붙은 글자까지
-PERSON = re.compile(rf"[가-힣]{{2,5}}|[{LATIN}][{LATIN} .'-]{{1,39}}")
+PERSON = re.compile(rf"[가-힣]{{2,5}}|(?=.{{2,40}}$)[{LATIN}][{LATIN} .'-]*(?:, ?[{LATIN}][{LATIN} .'-]*)?")
 LIKELY = 0.1  # 등록된 이름이라 그냥 글에서 이름을 찾을 때(privacy.SURE)보다 낮게 잡는다
 
 
@@ -429,6 +429,20 @@ def fill(source_path: str, target_path: str, roster_path: str, list_id: str = ""
     return {"filled": len(people)}
 
 
+def _written(names, text: str) -> set[str]:
+    """외국 이름이 글에 적힌 꼴 그대로. 'Emily Carter'는 'Carter, Emily'로도, 명단과 대소문자를 달리해서도 적는다."""
+    forms = set()
+    for name in names:
+        words = name.split()
+        if re.match(rf"[{LATIN}]", name):
+            forms |= {name} | {f"{' '.join(words[n:])}, {' '.join(words[:n])}" for n in range(1, len(words))}
+    rule = "|".join(map(re.escape, sorted(forms, key=lambda form: (-len(form), form))))
+    # 겹친 것도 본다. 'Kim, J. Park'에는 'Kim, J.'와 'J. Park'이 함께 있고, 어느 쪽인지는 이름표가 고른다
+    found = re.findall(rf"(?<![{LATIN}])(?=({rule})(?![{LATIN}]))", text, re.I) if forms else []
+    # 명단의 Will이나 May Martin이 보통 낱말 will이나 may Martin까지 가리지 않게 한다
+    return {one for one in found if one in forms or " " in one and one[0].isupper()}
+
+
 def _parts(people: list[dict]) -> tuple[set[str], dict[str, str | None]]:
     """어디에 있든 가릴 온전한 이름과, 문맥을 보고 가릴 짧은 말. 짧은 말은 성을 뗀 이름이다.
     짧은 말의 값은 그 이름의 주인이 한 명일 때 온전한 이름이다. '하늘', '한결'처럼 보통 낱말일 수 있어 따로 본다.
@@ -441,6 +455,14 @@ def _parts(people: list[dict]) -> tuple[set[str], dict[str, str | None]]:
         full.add(name)
         if re.fullmatch(r"[가-힣]{3,4}", name) and n and len(name) - n >= 2:
             owners.setdefault(name[n:], set()).add(name)
+        elif re.match(rf"[{LATIN}]", name):
+            last, comma, first = (part.strip() for part in name.partition(","))
+            plain = f"{first} {last}" if comma and first else name
+            full.add(plain)
+            for one in {plain, plain.title()} if plain.isupper() or plain.islower() else {plain}:
+                # 소문자로 적은 명단의 will은 보통 낱말이라 글에서는 Will만 이름으로 본다
+                if " " in one and not one.islower():
+                    owners.setdefault(one.split()[0], set()).add(one)
     return full, {
         word: next(iter(names)) if len(names) == 1 else None for word, names in owners.items() if word not in full
     }
@@ -497,6 +519,8 @@ def apply(book, names, path: str, text: str, grids: list[list[list]] = (), old: 
     full, short = _parts(people)
     for name in sorted(full):
         listed.add(name, "이름")
+    for name in sorted(_written(full, whole)):
+        listed.add(name, "이름")
     for word in words:
         listed.add(word, "이름")
         if " " in word:  # '그 아이'를 '그아이'로도 적는다
@@ -534,6 +558,16 @@ def apply(book, names, path: str, text: str, grids: list[list[list]] = (), old: 
         for m in re.finditer(r"(?=([가-힣]{2}))", whole):
             starts.setdefault(m[1], []).append(m.start())
     for word, owner in short.items():
+        if re.match(rf"[{LATIN}]", word) and word not in book.keep and owner not in book.keep:
+            # 영어 글에서는 모델이 이름을 고르게 보지 못한다. 등록한 이름이라 대문자까지 같은 낱말이면 가린다
+            if re.search(rf"(?<![{LATIN}]){re.escape(word)}(?![{LATIN}]|['’]t\b)", whole) and (
+                len(word) > 2 or _likely(names, word) >= LIKELY
+            ):
+                names.people[word] = True  # 온전한 이름과 같은 사람으로 잇는다
+                book.add(owner or word, "이름")
+                book.link_given(names)
+                book.add(word, "이름")  # 같은 이름이 둘이면 잇지 못한다
+            continue
         # 온전한 이름이 함께 나왔으면 link_given이 같은 사람으로 잇는다. '한결이는'을 자동으로 '한결이'라는 이름으로
         # 찾았으면 이미 가려진다.
         if (

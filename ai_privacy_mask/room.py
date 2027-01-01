@@ -36,12 +36,22 @@ try:
 except PackageNotFoundError:  # 따로 깔지 않고 저장소에서 바로 돌릴 때
     MADE = ""
 RESULTS = "AI 결과"
+COPIES = re.compile(r" 가린 사본(?: 그림 확인)?(?: \(\d+\))?$")  # hand.py가 내놓은 폴더. 다시 가려 넣지 않는다
 PICTURES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".pdf"}
 # 글자를 읽어 이름을 표시로 바꾼 사본을 놓을 수 있는 사진
 PHOTOS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 # Claude Code는 50만 바이트가 넘거나 한쪽이 2000점을 넘는 그림을 다시 적어 보낸다(2.1.358에서 확인). 바이트가 달라지면 문이 막으므로 그보다 작게 놓는다
 HEAVY = 480_000
 CODE = {".py", ".js", ".mjs", ".ts", ".sh", ".ps1", ".bat", ".pyc"}  # AI가 일하며 짠 것은 결과가 아니다
+SHOWABLE = PHOTOS | {
+    ".txt",
+    ".md",
+    ".csv",
+    ".hwpx",
+    ".docx",
+    ".xlsx",
+    ".pptx",
+}  # 열면 도는 파일(.bat 따위)은 폴더만 연다
 OLD = {".xls", ".cell"}  # 가린 .xlsx 사본으로 놓는 것
 YES = {"ㅇ", "응", "네", "예", "ㅇㅇ", "보내", "보내기", "y", "yes"}
 # 파일을 못 다루는 가리개에도 글로 넘길 수 있는 것. json은 숫자로 적힌 학번을 표시로 바꾸면 깨져서 뺀다
@@ -50,6 +60,7 @@ STUCK = "진짜 이름으로 되돌리지 못했거나 파일이 다른 프로�
 STRAYED = "이 대화가 가리개를 거치지 않고 나가 여기서 멈췄습니다. 이 창을 닫고, 회사나 학교가 정한 Claude Code 연결 설정이 있는지 보세요"
 WITH_PHOTOS = 'uv tool install --reinstall "ai-privacy-mask[photo]"'
 UNSEEN = "(여기서는 보여 주지 않는 그림입니다)"
+SEALED = "글만 가렸고, 살필 수 없는 그림 따위는 AI에게 보여 주지 않습니다"
 WIPED = "(가리지 못해 지운 내용)"
 # 요청에서 앱이 정한 값이 적히는 칸. 도구 설명에서는 선생님이 정한 칸의 이름일 수도 있어, 안에 다른 칸이 들었으면 그 안도 본다(kept)
 KEPT = {
@@ -158,6 +169,10 @@ class Guard:
         self.process.wait(10)
 
 
+def scope_of(folder):
+    return hashlib.sha256(str(folder).encode()).hexdigest()[:12]
+
+
 def digest(path):
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
@@ -262,6 +277,15 @@ def one_name(text):
     return re.sub(r"[/\\\0]", "_", text) if text.strip(". ") else "_"
 
 
+def launch(path):
+    if sys.platform == "win32":
+        os.startfile(path)
+    elif sys.platform == "darwin":
+        subprocess.run(["open", path], check=True, capture_output=True)
+    else:
+        subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def vacant(path):
     """이미 있는 파일을 덮지 않는 자리."""
     target, n = path, 1
@@ -293,9 +317,10 @@ def spellings(path):
 
 
 class Room:
-    def __init__(self, folder, home, app, guard=GUARD):
-        self.folder, home = Path(folder).resolve(), Path(home).resolve()
-        self.scope = hashlib.sha256(str(self.folder).encode()).hexdigest()[:12]
+    def __init__(self, folder, home, app, guard=GUARD, pick=lambda path: True):
+        """pick은 폴더의 파일 가운데 넣을 것인지 답한다."""
+        self.folder, home, self.pick = Path(folder).resolve(), Path(home).resolve(), pick
+        self.scope = scope_of(self.folder)
         # 가리개마다 이름표가 달라 사본도 따로 둔다
         other = "" if guard == GUARD else "-" + hashlib.sha256(json.dumps(guard).encode()).hexdigest()[:8]
         self.base = home / "rooms" / (self.scope + other)
@@ -327,6 +352,10 @@ class Room:
         about = self.guard.call("initialize", {"protocol": "0.3", "host": {"name": app, "version": "0.1"}})
         self.features = set(about["features"])
         self.formats = set(about["formats"]) if "files" in self.features else TEXT
+        self.literal = about["literal_kind"]
+        self.viewed = None  # 선생님이 보려고 연 사본의 복사본이 든 폴더
+        self.past = None  # 지난 카드의 문답을 대화에서 빼는 것. card와 같은 것이고, 카드를 띄우지 않을 때도 있다
+        self.card = None  # 보내기 전에 묻는 카드(card.py). 창에서 여는 Claude Code에만 있다
         self.guide = GUIDE.format(
             marks=", ".join(f"[{kind}1]" for kind in about["kinds"] if kind != about["literal_kind"]),
             note=" [학생1]과 [학생이름1]은 같은 사람이다." if about["profile"] == "ko-school" else "",
@@ -393,7 +422,63 @@ class Room:
         """꼭 가릴 말. 어느 가리개든 한 번 넘기면 이 폴더에서는 늘 가린다."""
         self.wanted += words  # 답을 받지 못하면 다음에 다시 넘긴다
         self.look({"0": "-"}, hide=self.wanted)
+        self.state["opened"] = [mark for mark in self.state.get("opened", []) if self.restore(mark) not in self.wanted]
         self.wanted = []
+
+    def free(self, marks):
+        """AI가 아직 보지 않은 표시를 푼다. 규격에 없는 물음이라 우리 가리개에만 있다. 놓은 사본은 원본에서 다시 만든다."""
+        try:
+            self.guard.call("aegis/free", {"scope": self.scope, "marks": marks})
+        except Fault:
+            return  # 다음 카드에 그대로 보인다
+        self.state.setdefault("opened", []).extend(marks)
+        self.state["in"], self.seen = {}, {}
+        self.bring()
+
+    def doubts(self, items):
+        """사본들에 가리지 않고 남은, 이름일 수 있는 말과 거기 든 표시. 규격에 없는 물음이라 우리 가리개에만 있다."""
+        files, texts = [], {}
+        for rel, item in items.items():
+            path = self.work / item["room"]
+            if (text := self.state.get("photos", {}).get(item["stamp"])) is not None:
+                texts[rel] = f"{Path(item['room']).with_suffix('')}\n{text}".replace(os.sep, " ")
+            elif path.suffix.lower() in self.formats and path.is_file():
+                files.append({"id": rel, "path": str(path), "name": item["room"]})
+        ask = lambda files, texts: self.guard.call(
+            "aegis/doubts", {"scope": self.scope, "files": files, "texts": texts}
+        )
+        try:
+            return ask(files, texts) | {"unread": []}
+        except Fault:  # 하나를 못 읽는다고 다른 사본의 것까지 잃지 않는다
+            out = {"words": [], "marks": [], "unread": []}
+            for some in [*([[file], {}] for file in files), [[], texts]]:
+                try:
+                    one = ask(*some)
+                    out["words"] += one["words"]
+                    out["marks"] += one["marks"]
+                except Fault:
+                    out["unread"] += [file["id"] for file in some[0]] or [*texts]
+            words = {w["word"]: w for w in sorted(out["words"], key=lambda w: w["chance"])}
+            return out | {"words": sorted(words.values(), key=lambda w: -w["chance"])}
+
+    def view(self, items):
+        """가린 사본의 복사본을 원래 프로그램으로 연다. 사본을 바로 열면 윈도에서는 잠겨 AI가 고치지 못한다. 열지 못하면 거짓."""
+        self.close_view()
+        self.viewed = Path(tempfile.mkdtemp(dir=self.base))  # 치우지 못한 것은 다음에 bring이 치운다
+        for item in items.values():
+            target = self.viewed / item["room"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.work / item["room"], target)
+        try:
+            launch(target if len(items) == 1 and target.suffix.lower() in SHOWABLE else self.viewed)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return True
+
+    def close_view(self):
+        if self.viewed:
+            shutil.rmtree(self.viewed, ignore_errors=True)
+        self.viewed = None
 
     def learn(self, path):
         """학생 명단(머리글에 '이름'이 있는 표). 명단을 배우지 못하는 가리개에는 거기 적힌 이름과 번호를 꼭 가릴 말로 넘긴다."""
@@ -662,6 +747,8 @@ class Room:
             rel = path.relative_to(self.folder)
             if not path.is_file() or path.is_symlink() or any(p.startswith((".", "~$")) for p in rel.parts):
                 continue
+            if not self.pick(path) or any(map(COPIES.search, rel.parts[:-1])):
+                continue
             kind = path.suffix.lower()
             if (
                 kind in self.formats
@@ -693,6 +780,7 @@ class Room:
                 self.drop(rel)
         fresh = [Path(rel) for rel in found if rel not in self.state["in"]]
         self.place(fresh, found)
+        self.state["unchecked"] = bool(fresh) or self.state.get("unchecked", False)
         self.save()  # 아래에서 끊겨도, 방금 놓은 사본을 다음에 AI의 결과로 보지 않게 한다
         self.note(
             path.read_text(encoding="utf-8-sig")
@@ -726,7 +814,7 @@ class Room:
             masked = self.folders(placed, marked=False)
             for rel, item in placed.items():
                 if item.get("unread"):
-                    self.tell("글만 가렸고, 살필 수 없는 그림 따위는 AI에게 보여 주지 않습니다", str(rel))
+                    self.tell(SEALED, str(rel))
                 if rel.suffix.lower() == ".xls":
                     self.tell("옛 엑셀이라 칸의 값만 옮겼고, 그림과 차트, 글상자는 빠졌을 수 있습니다", str(rel))
                 target = self.work.joinpath(*(masked[part] for part in rel.parent.parts), item["name"])
@@ -1053,6 +1141,11 @@ class Room:
             while turn not in self.outbox and time.time() < end and not left():
                 time.sleep(0.05)
             return {"text": None if left() else self.outbox.pop(turn, None)}
+        if self.card and event.get("tool_use_id") in self.card.cards:  # 우리가 띄운 카드다
+            if name == "PostToolUse":
+                with self.lock:
+                    self.card.settle(event["tool_use_id"], event["tool_response"]["answers"])
+            return {}
         if name == "UserPromptSubmit":
             self.outbox.pop(turn, None)  # 같은 말을 앞서 쳤다가 멈춘 것의 답이 남아 있을 수 있다
         with self.lock:
@@ -1131,6 +1224,8 @@ class Room:
 
     def on_UserPromptSubmit(self, event):
         typed = text = event["prompt"].strip()
+        if self.card:
+            self.card.begin(typed)
         if GIVEN in text and self.mask({"text": text})["text"] == text:
             return  # 가려서 건넨 말이 돌아온 것이다
         rest = self.direct and self.left and text != self.left and text.startswith(self.left)
@@ -1196,6 +1291,12 @@ class Room:
         masked = self.mask({"text": text})["text"]
         if masked != WIPED and self.leaked(event):
             return closed(masked)
+        if (
+            self.card and self.card.near and masked != WIPED and not rest
+        ):  # 문이 가리고, 처음 나온 이름이면 카드로 묻는다
+            if masked == text or self.card.needed(self.card.pairs()):
+                return
+            return {"systemMessage": f"이름을 가려 보냅니다.\n\n{masked}"}
         if masked == text and not rest:
             self.remember(event, [text])
             return
@@ -1213,6 +1314,8 @@ class Room:
         return stop(f"이름을 가렸습니다. 이대로 보내려면 ㅇ 을 치고 Enter를 누르세요.\n\n{masked}\n\n{fix}")
 
     def on_MessageDisplay(self, event):
+        if self.card and event["delta"].strip() in self.card.aside:
+            return None  # '[학생1]아가'를 되돌려 보이면 어디까지 가렸는지 알 수 없다
         return {"own": {"displayContent": self.restore(event["delta"])}}
 
     def inside(self, path):

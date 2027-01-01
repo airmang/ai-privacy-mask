@@ -1109,3 +1109,78 @@ def test_명단에_부호가_붙은_로마자_이름도_읽는다(tmp_path):
     path.write_text("번호,이름\n1,José Peña\n2,Nguyễn Văn An\n3,김민준\n", encoding="utf-8")
     out = roster.read(str(path))
     assert [p["name"] for p in out["people"]] == ["José Peña", "Nguyễn Văn An", "김민준"] and not out["skipped"]
+
+
+def sender(tmp_path, people):
+    """명단을 등록하고 글을 가린다. 되돌리면 글자까지 같은지도 본다."""
+    listed = tmp_path / "명단.json"
+    listed.write_text(
+        json.dumps({"lists": [{"id": "a", "name": "반", "people": [{"name": n} for n in people]}]}), encoding="utf-8"
+    )
+
+    def send(text):
+        path = str(tmp_path / f"{len(list(tmp_path.iterdir()))}.json")
+        made = privacy.send(path, True, {"t": text}, [], roster=str(listed))["texts"]["t"]
+        assert privacy.Book(path).unmask(made) == text
+        return made
+
+    return send
+
+
+def test_명단의_외국_이름은_영어_글에서_앞_이름만_적거나_성을_먼저_적어도_가린다(tmp_path):
+    send = sender(tmp_path, ["Emily Carter", "Will Chen", "An Nguyen", "Noah O'Brien", "김민준"])
+    assert send("Emily finished early and helped the group.") == "[학생이름1] finished early and helped the group."
+    made = send("Emily Carter was absent. Emily came late. Emily's book.")
+    assert made == "[학생1] was absent. [학생이름1] came late. [학생이름1]'s book."
+    assert send("| Chen, Will | 92 |") == "| [학생1] | 92 |"
+    assert "Brien" not in send("O'Brien, Noah was absent.")
+    # 더 긴 낱말과 소문자로 적은 보통 낱말, 명단에 없는 성만 적은 말은 그대로 둔다
+    assert send("Goodwill matters. We will eat an apple. Mr. Smith called.").count("[") == 0
+    assert send("An apple a day.") == "An apple a day."
+    assert "[" not in send("They don't know. Don't run.")
+
+
+def test_성을_먼저_적은_외국_이름은_이웃한_칸이나_가운데_이름을_자르지_않는다(tmp_path):
+    send = sender(tmp_path, ["J. Kim", "J. Park", "Mary Smith", "Mary Ann Smith", "Don Reed"])
+    made = send("교사,학생,점수\nKim, J. Park,90\n")
+    assert "Park" not in made and "Kim" in made  # 성만 적은 칸은 가리지 않는다
+    for text in ("| Smith, Mary Ann | 92 |", "Smith, Mary Ann was late.", "Smith, Mary was late."):
+        assert not [word for word in ("Smith", "Mary", "Ann") if word in send(text)]
+    assert send("Don't run. They don't know.").count("[") == 0
+
+
+def test_성을_먼저_적은_이름은_나온_자리마다_누구인지_본다(tmp_path):
+    send = sender(tmp_path, ["J. KIM", "J. Carter", "J. Park", "Ana de la Cruz"])
+    assert re.fullmatch(r"Kim, \[학생\d\]'s essay", send("Kim, J. Carter's essay"))
+    made = send("교사,학생\nKim, J. Park\n\nKim, J. was absent. de la Cruz, Ana was late.")
+    assert made.count("Kim") == 1 and not [word for word in ("Park", "J.", "Cruz", "Ana") if word in made]
+
+
+@pytest.mark.parametrize("name", ["Carter, Emily", "EMILY CARTER", "emily carter", "CARTER, EMILY"])
+def test_명단에_성을_먼저_적거나_한_가지_크기로만_적은_외국_이름도_가린다(tmp_path, name):
+    send = sender(tmp_path, [name, "will torven"])
+    for text in (name, "Emily Carter was late.", "Emily was late.", "| Carter, Emily | 92 |"):
+        assert not [word for word in ("Emily", "Carter", "EMILY", "CARTER", "emily", "carter") if word in send(text)]
+    send = sender(tmp_path, ["EMILY MCDONALD"])
+    for text in ("EMILY was late.", "Emily McDonald was late.", "McDonald, Emily"):
+        assert not re.search("emily|mcdonald", send(text), re.I)
+
+
+def test_명단과_대소문자가_다른_보통_낱말이나_하이픈_이름을_잘라_가리지_않는다(tmp_path):
+    send = sender(tmp_path, ["May Martin", "Martin Shaw"])
+    assert re.fullmatch(r"When may \[학생\d\] leave\?", send("When may Martin Shaw leave?"))
+    send = sender(tmp_path, ["Ann Hall", "ANN-MARIE DOYLE"])
+    assert re.fullmatch(r"담당,이름,점수\nHALL, \[학생\d\],90", send("담당,이름,점수\nHALL, ANN-MARIE DOYLE,90"))
+    send = sender(tmp_path, ["Will", "An", "Ai"])
+    assert "[" not in send("We will eat an apple. AI 수업을 했다.")
+
+
+def test_명단_파일에_성을_먼저_적은_외국_이름도_읽는다(tmp_path):
+    path = tmp_path / "명단.csv"
+    path.write_text('이름\n"Carter, Emily"\nNoah O\'Brien\n', encoding="utf-8")
+    assert [p["name"] for p in roster.read(str(path))["people"]] == ["Carter, Emily", "Noah O'Brien"]
+
+
+def test_소문자로_적은_명단은_보통_낱말을_가리지_않는다(tmp_path):
+    send = sender(tmp_path, ["will torven"])
+    assert "[" not in send("We will eat.") and "Will" not in send("Will was late.")

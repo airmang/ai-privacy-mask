@@ -5928,3 +5928,13 @@ def test_예전_판이_번호를_잘라_주소로_적어_둔_이름표로도_번
 def test_도로_이름_뒤의_계좌번호를_건물_번호로_자르지_않는다(number):
     sent = masked(f"가람시 한빛로\t{number}")[1][0]
     assert not re.search(r"\d{3}", sent.replace("[", ""))
+
+
+def test_사본에_남은_이름일_수_있는_말을_이름_같은_정도와_줄과_함께_준다():
+    lines = ["김민준 학생과 상담함.", "오늘은 루리 차례."]
+    book = privacy.Book()
+    privacy.find(book, lines, [])
+    before = len(book.pairs)
+    found, marks = privacy.doubts(book, "새 자료", [book.mask(line) for line in lines], [])
+    assert [(f["word"], f["line"], f["at"]) for f in found] == [("루리", "오늘은 루리 차례.", 2)]
+    assert 0.05 < found[0]["chance"] < 1 and marks == {"[학생1]"} and len(book.pairs) == before
