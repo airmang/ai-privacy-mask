@@ -411,6 +411,32 @@ def add_sheet(data: bytes, title: str, columns=()) -> bytes:
     return _pack(parts)
 
 
+def calculated(data: bytes, formulas: dict[str, dict]) -> bytes:
+    """값이 든 칸에 그 값을 낸 수식을 더한다. formulas는 {시트: {(줄, 열): 수식이나 (배열이 덮는 범위, 수식)}}이고 줄과 열은 0부터.
+    openpyxl은 수식과 계산해 둔 값을 함께 적지 못한다."""
+    if not formulas:
+        return data
+    parts = _parts(data)
+    _, sheets = _book(parts)
+    for title, made in formulas.items():
+        root = _xml(parts[sheets[title]])
+        for cell in root.iter(MAIN + "c"):
+            row, column = coordinate_to_tuple(cell.get("r"))
+            if (formula := made.get((row - 1, column - 1))) is None:
+                continue
+            area, text = formula if isinstance(formula, tuple) else ("", formula)
+            if cell.get("t") == "inlineStr":  # 수식이 낸 글은 적는 꼴이 다르다
+                words = "".join(cell.itertext())
+                del cell[:]
+                cell.set("t", "str")
+                etree.SubElement(cell, MAIN + "v").text = words
+            node = etree.Element(MAIN + "f", {"t": "array", "ref": area} if area else {})
+            node.text = text
+            cell.insert(0, node)
+        parts[sheets[title]] = _bytes(root)
+    return _pack(parts)
+
+
 def protect(cell, value, allow_formula: bool) -> None:
     """직접 편집과 도구 편집 모두 수식을 실수로 지우지 않게 한다."""
     if (

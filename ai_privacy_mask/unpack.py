@@ -8,8 +8,8 @@ import zipfile
 import zlib
 from pathlib import Path
 
+from cells import calculated, plain
 import privacy
-from cells import plain
 from edit import EditError
 
 MAIN = {".xlsx": "spreadsheetml.sheet", ".pptx": "presentationml.presentation"}
@@ -55,33 +55,56 @@ def _bare(data: bytes, ext: str) -> bytes:
     return out.getvalue()
 
 
+def _opened(data: bytes):
+    """옛 엑셀과 시트마다의 수식, 옮기지 못하는 수식의 수."""
+    import oldxls
+    import xlrd
+
+    def opened(**more):
+        # on_demand: 수식을 읽을 때까지 파일의 속을 버리지 않는다
+        book = xlrd.open_workbook(file_contents=data, logfile=io.StringIO(), on_demand=True, **more)
+        book.sheets()
+        return book
+
+    try:
+        try:
+            book = opened(formatting_info=True)
+        except Exception:  # noqa: BLE001 - 다른 프로그램이 만들어 모양 정보가 어긋난 파일도 값은 읽힌다
+            book = opened()
+        sums = [oldxls.formulas(book, n) for n in range(book.nsheets)]
+    except (MemoryError, OSError):
+        raise  # 파일이 아니라 PC의 탓이다
+    except Exception as error:  # noqa: BLE001 - 암호가 걸렸거나 엑셀 파일이 아니다
+        raise EditError("암호가 걸렸거나 망가진 엑셀이라 읽지 못했습니다.") from error
+    return book, [made for made, _ in sums], sum(lost for _, lost in sums)
+
+
+def valued(source: Path) -> int:
+    """옛 엑셀에서 수식을 옮기지 못해 값만 남는 칸의 수."""
+    data = source.read_bytes()
+    return _opened(data)[2] if data[:4] == b"\xd0\xcf\x11\xe0" or data[:1] == b"\x09" else 0
+
+
 def _xls(data: bytes) -> bytes:
-    """값과 시트 이름, 표시 형식(날짜와 백분율), 합친 칸, 메모를 옮긴다. 수식은 계산해 둔 값이 된다."""
+    """값과 시트 이름, 수식, 표시 형식(날짜와 백분율), 합친 칸, 메모를 옮긴다. 옮기지 못하는 수식은 계산해 둔 값이 된다."""
     import xlrd
     from openpyxl import Workbook
     from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
     from openpyxl.comments import Comment
     from openpyxl.utils.datetime import CALENDAR_MAC_1904
 
-    def opened(**more):
-        return xlrd.open_workbook(file_contents=data, logfile=io.StringIO(), **more)
-
-    try:
-        try:
-            old = opened(formatting_info=True)
-        except Exception:  # noqa: BLE001 - 다른 프로그램이 만들어 모양 정보가 어긋난 파일도 값은 읽힌다
-            old = opened()
-    except (MemoryError, OSError):
-        raise  # 파일이 아니라 PC의 탓이다
-    except Exception as error:  # noqa: BLE001 - 암호가 걸렸거나 엑셀 파일이 아니다
-        raise EditError("암호가 걸렸거나 망가진 엑셀이라 읽지 못했습니다.") from error
+    old, sums, _ = _opened(data)
     new = Workbook()
     new.remove(new.active)
     if old.datemode:
         new.epoch = CALENDAR_MAC_1904
     for sheet in old.sheets():
         page = new.create_sheet(sheet.name)
-        page.sheet_state = "hidden" if sheet.visibility and any(not s.visibility for s in old.sheets()) else "visible"
+        page.sheet_state = (
+            ("visible", "hidden", "veryHidden")[sheet.visibility]
+            if any(not s.visibility for s in old.sheets())
+            else "visible"
+        )
         for r, look in sheet.rowinfo_map.items():
             if look.hidden:
                 page.row_dimensions[r + 1].hidden = True
@@ -117,7 +140,7 @@ def _xls(data: bytes) -> bytes:
         for (r, c), note in sheet.cell_note_map.items():
             if note.text.strip():
                 page.cell(r + 1, c + 1).comment = Comment(note.text, "")
-    return _saved(new)
+    return calculated(_saved(new), {sheet.name: made for sheet, made in zip(old.sheets(), sums) if made})
 
 
 def _page(data: bytes) -> bytes:

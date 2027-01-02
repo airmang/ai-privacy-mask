@@ -17,7 +17,7 @@ uv run python benchmark/predict.py mask  benchmark/names-ko.jsonl 명단.jsonl -
 python benchmark/score.py benchmark/names-ko.jsonl 모델.jsonl --show 20
 ```
 
-- 다른 모델은 `--names <폴더>`로 바꿔 낍니다. 지금 모델과 같은 토크나이저 꼴과 이름표 번호(31번 B-NAME, 32번 I-NAME)를 쓰는 `model.onnx`와 `tokenizer.json`이 든 폴더입니다. 모델의 입력은 `input_ids`와 `attention_mask` 둘이어야 합니다.
+- 다른 모델은 `--names <폴더>`로 바꿔 낍니다. 지금 모델과 같은 토크나이저 꼴과 이름표 번호(31번 B-NAME, 32번 I-NAME)를 쓰는 `model.onnx`와 `tokenizer.json`이 든 폴더입니다. 모델의 입력은 `input_ids` 하나여야 합니다.
 - 짜임이 다른 모델이나 다른 프로그램은 직접 예측 파일을 만들면 됩니다. `score.py`는 파이썬만 있으면 돌고, 예측은 한 줄에 `{"id": "긴글-001", "spans": [[시작, 끝], …]}`입니다. 자리가 겹치면 받지 않습니다.
 - `--typed`를 붙이면 입력창에 친 말을 아테나 앱처럼 더 엄하게 봅니다. 이 저장소의 명령은 그렇게 하지 않으므로 적어 둔 값은 붙이지 않고 쟀습니다.
 - VNNI가 없는 옛 CPU에서는 INT8 모델의 답이 조금 달라 숫자도 조금 다를 수 있습니다.

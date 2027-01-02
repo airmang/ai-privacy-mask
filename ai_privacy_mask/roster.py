@@ -505,6 +505,11 @@ def _likely(names, word: str) -> float:
     return max((float(names.chances[a:b].max()) for a, b in matches), default=0.0)
 
 
+def names(path: str) -> list[str]:
+    """명단에 있는 학생의 온전한 이름."""
+    return [p["name"] for p in load(path)[0]]
+
+
 def apply(book, names, path: str, text: str, grids: list[list[list]] = (), old: str = ""):
     """글에 나온 등록된 이름과 학번을 이 일의 이름표에 더한다. find 다음에 불러, 자동으로 찾은 것은 그 종류 그대로 둔다.
     old는 명단을 등록하기 전에 이미 놓아 둔 자료의 글이다. 거기에만 있는 이름도 더해 그 사본을 마저 가리게 한다.
@@ -530,8 +535,8 @@ def apply(book, names, path: str, text: str, grids: list[list[list]] = (), old: 
         listed.add(number, "학번")
     near = privacy.joined(listed, names, {*full, *short})
     spaced = {re.sub("[^가-힣]", "", m[1]) for rule in privacy.SPACED for m in rule.finditer(whole)}
-    # '김솔세특'이나 '김 민 준', '솔이가'로만 나온 이름
-    for name in sorted(name for name in full if name in near or name in spaced or privacy.nicked(names, name)):
+    # '김솔세특'이나 '김 민 준'으로만 나온 이름
+    for name in sorted(name for name in full if name in near or name in spaced):
         book.add(name, "이름")
     for m in re.finditer(
         rf"(?:{privacy.CELL[0]}|(?:성명|이름|학생)\s?[:：]\s?)([가-힣])[^\S\n]+([가-힣])(?= ?(?:[,\t|\"<>]|$))",
@@ -603,12 +608,13 @@ def sweep(books: list[str], path: str) -> list[str]:
     people, words = load(path)
     full, short = _parts(people)
     listed = {*full, *short, *words, *(p["number"] for p in people if p.get("number"))}
+    back = listed | {name[-1] for name in full if len(name) - (privacy._surname(name) or 1) == 1}  # 한 글자로 부른 말도
     for file in books:
         try:
             book = privacy.Book(file)
         except (ValueError, KeyError, OSError):  # 읽지 못하는 이름표의 일은 보낼 때 멈춘다
             continue
-        if any(w in listed for w in book.keep):
-            book.keep = [w for w in book.keep if w not in listed]
+        if any(w in back for w in book.keep):
+            book.keep = [w for w in book.keep if w not in back]
             book.save()
     return sorted(listed)

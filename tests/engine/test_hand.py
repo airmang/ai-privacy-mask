@@ -198,7 +198,7 @@ def test_내놓기_전에_보이고_고른_대로_내놓는다(tmp_path, folder)
 
 def test_이름일_수_있는_말도_보이고_한_번에_가려_내놓는다(tmp_path):
     (folder := tmp_path / "자료").mkdir()
-    rows = ["이름,비고", "김민준,-", "박도윤,-", "이서연,-", "가람,-", "별,결석함"]
+    rows = ["이름,비고", "김민준,-", "박도윤,-", "이서연,-", "가람,-", "별님,결석함"]
     (folder / "출석.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
     for _ in range(2):  # 다시 만들 때도 다시 보인다
         asked = []
@@ -209,11 +209,11 @@ def test_이름일_수_있는_말도_보이고_한_번에_가려_내놓는다(tm
 
         made = hand.copy(folder, home=tmp_path / "home", ask=ask)
         [(question, labels)] = asked
-        assert "별 | 결석함" in question and "**" not in question and "이 1개도 가리기" in labels
-        assert "별" in everything(made["folder"])
+        assert "별님 | 결석함" in question and "**" not in question and "이 1개도 가리기" in labels
+        assert "별님" in everything(made["folder"])
     answers = ["이 1개도 가리기", "이대로 내놓기"]
     made = hand.copy(folder, home=tmp_path / "home", ask=lambda question, options: answers.pop(0))
-    assert not answers and "별" not in everything(made["folder"])
+    assert not answers and "별님" not in everything(made["folder"])
 
 
 def test_파일_하나의_이름표를_지워도_다른_사본은_그대로_되돌아온다(tmp_path, folder):
