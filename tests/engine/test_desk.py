@@ -213,20 +213,20 @@ def test_카드_위의_안내를_앱이_따로_옮겨_적어도_그_말을_가�
 
 홍가온 학생: 진로 상담. 어머니 010-0000-1234.
 서다온 학생: 모둠 활동에서 친구와 다퉜다. 솔이가 먼저 사과했다.
-민하람 학생: 소리 목소리가 작아 발표를 어려워한다. 아버지 010-0000-5678.
+민하람 학생: 별님 목소리가 작아 발표를 어려워한다. 아버지 010-0000-5678.
 """
     (app.room.folder / "기록.txt").rename(app.room.folder / "상담기록.txt").write_text(made, encoding="utf-8")
     app.room.bring()
     card = app.say("응원 글")
     aside = json.loads(card["text"])["content"][0]["text"]
-    assert "**소리**" in aside
+    assert "**별님**" in aside
     real = lambda: [p["real"] for p in app.room.past.pairs()]
-    assert "소리" not in real()
+    assert "별님" not in real()
     app.choose(card, STOP)
     told = [{"role": "user", "content": f"Assistant message tail (last 143 chars):\n{aside}\n\n{STOPPED}"}]
     app.fetch(messages=told, tools=[])
-    assert "소리" not in real()
-    assert "**소리**" not in str(app.room.past.strip({"messages": told}))
+    assert "별님" not in real()
+    assert "**별님**" not in str(app.room.past.strip({"messages": told}))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Ctrl+C를 흉내 낼 수 없다")

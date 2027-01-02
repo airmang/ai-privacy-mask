@@ -106,10 +106,10 @@ def options(card):
 
 @pytest.fixture
 def listed(tmp_path):
-    """모델이 '별'을 이름으로 보지 못하지만, 이름 열에 있어 물을 수 있다."""
+    """모델이 '별님'을 이름으로 보지 못하지만, 이름 열에 있어 물을 수 있다."""
     folder = tmp_path / "자료"
     folder.mkdir()
-    rows = ["이름,비고", "김민준,-", "박도윤,-", "이서연,-", "가람,-", "별,결석함"]
+    rows = ["이름,비고", "김민준,-", "박도윤,-", "이서연,-", "가람,-", "별님,결석함"]
     (folder / "출석.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
     made = App(folder, tmp_path / "home")
     yield made
@@ -214,20 +214,20 @@ def test_가리지_않은_말을_앞뒤_글과_함께_보이고_한_번에_가�
     [told] = listed.told
     show = lambda text: listed.room.answer({"hook_event_name": "MessageDisplay", "delta": text})
     assert show(told["text"]) == {} and "김민준" in str(show("[학생1]은 잘함"))
-    assert told["text"].startswith(ASIDE) and "**별**" in told["text"] and "결석함" in told["text"]
+    assert told["text"].startswith(ASIDE) and "**별님**" in told["text"] and "결석함" in told["text"]
     assert "(출석.csv)" in told["text"] and "김민준" not in told["text"]
     assert options(card) == [SEND, "이 1개도 가리기", OPEN, STOP] and "위의 1개" in shown(card)
     card = listed.choose(card, "이 1개도 가리기")
-    assert not listed.told and "별" in shown(card) and not listed.sent
+    assert not listed.told and "별님" in shown(card) and not listed.sent
     listed.choose(card, SEND)
     [copy] = [p.read_text(encoding="utf-8") for p in listed.room.files()]
-    assert "별" not in copy and "결석함" in copy
+    assert "별님" not in copy and "결석함" in copy
     assert ASIDE not in listed.out() and [m["role"] for m in listed.sent[0]["messages"]] == ["user"]
 
 
 def test_이대로_보낸_말은_다시_묻지_않고_새_자료의_것만_묻는다(listed):
     listed.choose(listed.say("정리해 줘"), SEND)
-    assert [p for p in listed.room.files() if "별" in p.read_text(encoding="utf-8")]
+    assert [p for p in listed.room.files() if "별님" in p.read_text(encoding="utf-8")]
     assert ASIDE not in listed.out()
     (listed.room.folder / "새 자료.txt").write_text("청소 계획. 김민준 학생 담당\n", encoding="utf-8")
     listed.room.bring()
@@ -312,7 +312,7 @@ def test_사본_하나를_읽지_못해도_다른_사본의_후보를_보이고_
 
     monkeypatch.setattr(listed.room.guard, "call", broken)
     card = listed.say("정리해 줘")
-    assert "**별**" in listed.told[0]["text"] and "살피지 못한 사본이 1개 있어요: 새 자료.txt" in shown(card)
+    assert "**별님**" in listed.told[0]["text"] and "살피지 못한 사본이 1개 있어요: 새 자료.txt" in shown(card)
 
 
 def test_열면_도는_파일은_폴더만_연다(app, monkeypatch):
@@ -324,14 +324,14 @@ def test_열면_도는_파일은_폴더만_연다(app, monkeypatch):
 
 
 def test_폴더와_파일_이름에_남은_말도_보이고_가리면_사라진다(tmp_path):
-    (folder := tmp_path / "자료" / "산들 차례").mkdir(parents=True)
+    (folder := tmp_path / "자료" / "별님 차례").mkdir(parents=True)
     (folder / "청소.txt").write_text("청소 계획\n", encoding="utf-8")
     app = App(tmp_path / "자료", tmp_path / "home")
     try:
         card = app.say("정리해 줘")
-        assert "**산들**" in app.told[0]["text"] and "의 이름)" in app.told[0]["text"]
+        assert "**별님**" in app.told[0]["text"] and "의 이름)" in app.told[0]["text"]
         app.choose(app.choose(card, "이 1개도 가리기"), SEND)
-        assert not app.told and not [p for p in app.room.files() if "산들" in str(p)]
+        assert not app.told and not [p for p in app.room.files() if "별님" in str(p)]
     finally:
         app.close()
 

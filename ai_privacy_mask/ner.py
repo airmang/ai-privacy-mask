@@ -88,6 +88,14 @@ def _looks(parts: list[tuple[int, ...]]):
         yield ahead.popleft().result()
 
 
+def ahead(read, texts) -> None:
+    """짧은 글 여럿을 여러 손이 나눠 미리 읽어 둔다. read는 읽은 것을 기억하는 함수다. 긴 글은 읽으면서 스스로 나눈다."""
+    texts = [text for text in texts if len(text) < SIZE]
+    if len(texts) > 2:
+        for at in range(0, len(texts), 64):  # 그 사이에 온 다른 글이 끝까지 기다리지 않게 조금씩 맡긴다
+            list(_hands().map(read, texts[at : at + 64]))
+
+
 @lru_cache(4096)
 def _joined(word: str) -> tuple[float, ...] | None:
     """한 글자씩 띄어 쓴 말을 붙여 읽힌 확률. 어떻게 읽어도 이름이 없는 제목이면 None이다."""
@@ -141,6 +149,15 @@ class Names:
         self.chances[self.chances < 0] = BLIND
         self.chances[[c.isspace() for c in self.text]] = 0
         self.read = len(self.text)  # 여기까지 모델이 읽었다. 뒤는 recall로 더한 글이다
+
+    def typed(self) -> list[tuple[int, int]]:
+        """교사가 친 말의 자리. 입력창에 친 말과 파일 이름이다. '빈 원안지'가 이름이 되면 양식을 부르지 못한다."""
+        return [
+            (at, at + len(text))
+            for source, group in self.groups.items()
+            if isinstance(source, int) or str(source).startswith("말")
+            for at, text in (group[:1] if isinstance(source, int) else group)
+        ]
 
     def _read(self, group: list[tuple[int, str]]) -> None:
         """한 자료의 글을 이어 읽고, 확률을 글마다 제자리에 적는다."""

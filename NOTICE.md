@@ -6,17 +6,18 @@ ai-privacy-mask의 코드는 Apache-2.0([LICENSE](LICENSE))입니다. Copyright 
 
 ## 이름 찾기 모델 (`ai_privacy_mask/names`)
 
-Apache-2.0([LICENSE](ai_privacy_mask/names/LICENSE)). [Timu-code/hahoe-ko-pii-ner](https://huggingface.co/Timu-code/hahoe-ko-pii-ner)의 가중치를 학교 글로 추가 학습하고 onnx INT8로 바꾼 것입니다. `tokenizer.json`은 바꾸지 않았습니다. 바탕 모델은 [atonlee/koelectra-ko-pii-ner](https://huggingface.co/atonlee/koelectra-ko-pii-ner)와 [monologg/koelectra-small-v3-discriminator](https://huggingface.co/monologg/koelectra-small-v3-discriminator)입니다.
+Apache-2.0([LICENSE](ai_privacy_mask/names/LICENSE)). [monologg/koelectra-small-v3-discriminator](https://huggingface.co/monologg/koelectra-small-v3-discriminator)를 학교 글로 가르치고 onnx INT8로 바꾼 것입니다. `tokenizer.json`은 [Timu-code/hahoe-ko-pii-ner](https://huggingface.co/Timu-code/hahoe-ko-pii-ner)의 것을 바꾸지 않고 담았고, 한 낱말만 든 글의 보정은 그 모델을 추가 학습하던 앞 판에서 옮겼습니다. 그 모델의 바탕은 [atonlee/koelectra-ko-pii-ner](https://huggingface.co/atonlee/koelectra-ko-pii-ner)입니다.
 
 | 학습에 쓴 자료 | 만든 곳 | 라이선스 |
 |---|---|---|
 | [KDPII](https://doi.org/10.5281/zenodo.10968609) | Yonsei University Hansaem Kim's Lab, TSCIENTIFIC Co., Ltd. | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [korean-pii-dataset](https://huggingface.co/datasets/townboy/korean-pii-dataset) | townboy | CC BY 4.0 |
-| [privacy-filter-openpii-masking](https://huggingface.co/datasets/BCCard/privacy-filter-openpii-masking) (바탕 모델이 씀) | BCCard. [ai4privacy](https://huggingface.co/ai4privacy)의 pii-masking-openpii-1.5m에서 나옴 | CC BY 4.0 |
+| [privacy-filter-openpii-masking](https://huggingface.co/datasets/BCCard/privacy-filter-openpii-masking) (앞 판의 바탕 모델이 씀) | BCCard. [ai4privacy](https://huggingface.co/ai4privacy)의 pii-masking-openpii-1.5m에서 나옴 | CC BY 4.0 |
 | [mecab-ko-dic 2.1.1](https://bitbucket.org/eunjeon/mecab-ko-dic/)의 낱말 통계 | Yongwoon Lee, Yungho Yu | Apache-2.0 |
-| 학교 글 4,550편 | 지어낸 이름과 글 | 이 저장소 |
+| 학교 글 4,550편과 한 글자 이름 글 | 지어낸 이름과 글 | 이 저장소 |
+| 학교 글 19,146편 | [Qwen](https://huggingface.co/Qwen) 모델(Qwen4-35B-A3B)이 지은 글에 지어낸 이름을 넣음 | 이 저장소 |
 
-추가 학습 때 [klue/roberta-large](https://huggingface.co/klue/roberta-large)로 만든 모델의 판정을 따라 배우게 했습니다. 이 모델의 페이지에는 라이선스가 적혀 있지 않고, KLUE 저장소는 CC BY-SA 4.0입니다. koelectra-small-v3의 페이지에도 라이선스가 없고, 만든 이의 [저장소](https://github.com/monologg/KoELECTRA)는 Apache-2.0입니다. 큰 모델의 가중치와 위 자료의 본문은 담지 않았습니다.
+학습 때 [klue/roberta-large](https://huggingface.co/klue/roberta-large)와 [kakaobank/kf-deberta-base](https://huggingface.co/kakaobank/kf-deberta-base)(MIT)로 만든 모델 둘의 판정을 따라 배우게 했습니다. klue/roberta-large의 페이지에는 라이선스가 적혀 있지 않고, KLUE 저장소는 CC BY-SA 4.0입니다. koelectra-small-v3의 페이지에도 라이선스가 없고, 만든 이의 [저장소](https://github.com/monologg/KoELECTRA)는 Apache-2.0입니다. 큰 모델의 가중치와 위 자료의 본문은 담지 않았습니다.
 
 `nouns.txt.gz`(보통 명사 목록)는 [은전한닢 mecab-ko-dic 2.1.1](https://bitbucket.org/eunjeon/mecab-ko-dic/downloads/)(Yongwoon Lee, Yungho Yu, Apache-2.0)의 일반 명사와 부사에서 한글 2~4자 낱말만 뽑아 고쳐 담은 것입니다.
 

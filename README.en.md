@@ -14,7 +14,7 @@ A command-line tool that masks personal data on your own computer before you han
 Finding and replacing happens on your computer. Your original files are not changed. Text goes to another server only if you connect a school-run model yourself with `SCHOOL_LLM_URL`.
 
 > [!IMPORTANT]
-> This is an early version and **names it misses do reach the AI**: about 11 in 100 in our made-up Korean school texts, which are heavy on hard names, or about 7 in 100 with a roster of every student mentioned. We don't know the rate on real records. It targets Korean school documents only, and its on-screen messages are in Korean. Read the [known limits](docs/막지-못하는-것.md) (in Korean) before using real data.
+> This is an early version and **names it misses do reach the AI**: about 4 in 100 in our made-up Korean school texts, which are heavy on hard names, or about 3 in 100 with a roster of every student mentioned. We don't know the rate on real records. It targets Korean school documents only, and its on-screen messages are in Korean. Read the [known limits](docs/막지-못하는-것.md) (in Korean) before using real data.
 
 ## Install and run
 
@@ -45,14 +45,14 @@ Try it on the made-up files in [example](example) first. Subfolders are included
 
 ## Accuracy
 
-Measured with 0.2.1 on 553 made-up Korean school texts (1,136 names), weighted towards hard names.
+Measured with 0.2.2 on 553 made-up Korean school texts (1,136 names), weighted towards hard names.
 
 | | Without a roster | With a student roster |
 |---|---:|---:|
-| Names in the text that were masked | 89.4% | 93.1% |
-| Masked names that were really names | 93.4% | 93.2% |
+| Names in the text that were masked | 95.7% | 97.4% |
+| Masked names that were really names | 96.1% | 95.9% |
 
-The texts and the scorer are [public](benchmark), so you can reproduce these numbers. It is weakest on one-syllable given names and names that are also ordinary words.
+The texts and the scorer are [public](benchmark), so you can reproduce these numbers. We looked at these texts many times while choosing the model. On 300 unpublished texts not used for that, it missed about 5% of names (about 2% with a roster). It is weakest on foreign names and names that are also ordinary words.
 
 ## What it covers
 
@@ -61,7 +61,7 @@ It masks names, phone numbers, emails, addresses, birth dates (year only), stude
 | Files | What happens |
 |---|---|
 | `.hwpx` `.xlsx` `.docx` `.pptx` `.txt` `.md` `.csv` `.json` | Masked copy in the same format |
-| Hancell `.cell`, old Excel `.xls` | Masked copy as `.xlsx`; results are `.xlsx` too. In `.xls`, formulas become values and images and charts are dropped |
+| Hancell `.cell`, old Excel `.xls` | Masked copy as `.xlsx`; results are `.xlsx` too. In `.xls`, images and charts are dropped, and formulas that cannot be carried over become values |
 | `.pdf` with real text | Masked copy of the text and tables only. Text under black boxes may be included |
 | `.png` `.jpg` `.webp` `.bmp` `.tif` | Not sent, unless you install the photo version below. **Faces, handwriting and text it cannot read or misreads stay visible to the AI** |
 | `.hwp`, `.cell` from Hancell 2010 or earlier, scanned PDFs, `.heic`, password-protected files | Not sent; you are told they were left out |

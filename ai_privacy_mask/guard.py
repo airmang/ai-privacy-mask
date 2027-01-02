@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from jsonschema import Draft202012Validator
 
+import called
 import privacy
 import roster
 import schemas  # noqa: F401 - 켜지며 준비를 끝낸다
@@ -83,9 +84,15 @@ def pairs(book):
     return [{key: p[key] for key in ("fake", "real", "kind")} for p in book.pairs]
 
 
+def shown(pairs):
+    """사람에게 보일 짝. 겹친 값에서 남은 글자는 이미 보인 값의 일부라 뺀다."""
+    return [p for p in pairs if p["kind"] != "조각"]
+
+
 def name_left(book, path):
-    path = Path(privacy.compose(path.name))
-    return any(book.mask(text) != text for text in (path.name, privacy.parted(path.name)[0].replace("_", " ")))
+    """사본의 이름에 가릴 것이 남았는지. 사본의 이름을 지을 때와 같은 것(mask_name)으로 보아야 둘이 어긋나 보내기가 막히지 않는다."""
+    name = privacy.compose(path.name)
+    return privacy.mask_name(book, name) != name
 
 
 @dataclass
@@ -231,7 +238,7 @@ class Guard:
                 result = self.commit(scope, draft)
                 self.discard(scope)
                 return result
-            result = {"pairs": draft.fresh}
+            result = {"pairs": shown(draft.fresh)}
             if p.get("preview"):
                 result["previews"] = {
                     key: privacy._shown(*privacy.extract(source))
@@ -241,7 +248,7 @@ class Guard:
         if method == "review":
             book = privacy.Book(self.book(scope))  # 이름인지 애매한 것부터 보인다
             book.pairs.sort(key=lambda p: not p.get("unsure"))
-            return {"pairs": pairs(book)}
+            return {"pairs": shown(pairs(book))}
 
         ids = set(p.get("texts", {}))
         for file in p.get("files", []):
@@ -396,19 +403,20 @@ class Guard:
             book.add(word, "이름", explicit=True)
         if path:
             for file, (lines, tables) in zip(files, contents):
-                whole = "\n".join(
-                    [
-                        privacy.parted(file["name"])[0].replace("_", " "),
-                        *lines,
-                        *(str(v) for table in tables for row in table for v in row),
-                    ]
-                )
-                roster.apply(book, privacy.ner.Names([whole]), path, whole, tables)
+                said = [privacy.parted(file["name"])[0].replace("_", " "), *lines]
+                whole = "\n".join([*said, *(str(v) for table in tables for row in table for v in row)])
+                # csv의 글은 표로 한 번만 읽힌다
+                csv = Path(file["path"]).suffix.lower() in privacy.CELLS
+                names = privacy.lined(said[:1] if csv and tables else said, tables)
+                roster.apply(book, names, path, whole, tables)
+                called.find(book, names, listed=roster.names(path), new=False)
+        names = [privacy.mask_name(book, file["name"]) for file in files]
+        book.place_files(names)  # 다른 자료에 적힌 이름도 같게 바꾼다
+        names = [privacy.mask_name(book, name) for name in names]  # _send처럼 밑줄만 다른 두 이름의 답을 맞춘다
+        book.place_files(names)
         book.save()
         made, copies = [], []
-        for file in files:
-            stem, ext = privacy.parted(file["name"])
-            name = privacy.mask_name(book, stem) + ext
+        for file, name in zip(files, names):
             target = Path(file["folder"]) / name
             target.parent.mkdir()
             shutil.copyfile(file["path"], target)
@@ -493,7 +501,7 @@ class Guard:
         for file in p.get("files", []):
             path = Path(file["path"])
             lines, grids = privacy.extract(path)
-            if any(name_left(b, path) or privacy._left(b, path, lines, grids) for b in books):
+            if any(name_left(b, path) or privacy.remains(b, path, lines, grids) for b in books):
                 left.append(file["id"])
         return {"clean": not left, "left": left}
 
